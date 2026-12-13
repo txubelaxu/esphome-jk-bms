@@ -1,4 +1,5 @@
-#include "jk_number.h"
+#include "../jk_rs485_bms.h"
+#include "../jk_number.h"
 #include "esphome/core/log.h"
 #include <cmath>
 

@@ -1,8 +1,30 @@
+#include <string>
 #include "jk_rs485_sniffer.h"
 
 
 namespace esphome {
 namespace jk_rs485_sniffer {
+
+namespace {
+// ESPHome 2026.11 removed the std::string-returning format_hex_pretty(). This
+// local helper keeps the same output ("AA.BB.CC (N)") on every ESPHome version.
+std::string jk_hex_dump(const uint8_t *data, size_t length) {
+  static const char HEX_CHARS[] = "0123456789ABCDEF";
+  if (data == nullptr || length == 0)
+    return "";
+  std::string out;
+  out.reserve(length * 3 + 8);
+  for (size_t i = 0; i < length; i++) {
+    if (i > 0)
+      out += '.';
+    out += HEX_CHARS[(data[i] >> 4) & 0x0F];
+    out += HEX_CHARS[data[i] & 0x0F];
+  }
+  out += " (" + std::to_string(length) + ")";
+  return out;
+}
+}  // namespace
+
 
 static const char *const TAG = "jk_rs485_sniffer";
 
@@ -274,7 +296,7 @@ void JkRS485Sniffer::send_command_switch_or_number_to_slave_uint32(std::uint8_t 
   frame[12] = ((computed_checksum & 0x00FF)>>0);
 
 
-  ESP_LOGD(TAG, "MESSAGE REQUEST TO SEND switch >>: %s",format_hex_pretty(frame, size).c_str());
+  ESP_LOGD(TAG, "MESSAGE REQUEST TO SEND switch >>: %s",jk_hex_dump(frame, size).c_str());
 //  // Enviar el array de bytes por UART
   std::vector<uint8_t> data_to_send(frame, frame + size / sizeof(frame[0]));
 
@@ -314,7 +336,7 @@ void JkRS485Sniffer::send_command_switch_or_number_to_slave_uint16(std::uint8_t 
      
 
 
-  ESP_LOGD(TAG, "MESSAGE REQUEST TO SEND switch or number >>: %s",format_hex_pretty(frame, size).c_str());
+  ESP_LOGD(TAG, "MESSAGE REQUEST TO SEND switch or number >>: %s",jk_hex_dump(frame, size).c_str());
 //  // Enviar el array de bytes por UART
   std::vector<uint8_t> data_to_send(frame, frame + size / sizeof(frame[0]));
 
@@ -354,7 +376,7 @@ void JkRS485Sniffer::send_command_switch_or_number_to_slave_int32(std::uint8_t s
 
 
 
-  ESP_LOGD(TAG, "MESSAGE REQUEST TO SEND switch or number >>: %s",format_hex_pretty(frame, size).c_str());
+  ESP_LOGD(TAG, "MESSAGE REQUEST TO SEND switch or number >>: %s",jk_hex_dump(frame, size).c_str());
 //  // Enviar el array de bytes por UART
   std::vector<uint8_t> data_to_send(frame, frame + size / sizeof(frame[0]));
 
@@ -397,7 +419,7 @@ void JkRS485Sniffer::send_request_to_slave(uint8_t address, uint8_t frame_type){
     frame[9] = ((computed_checksum & 0xFF00)>>8);
     frame[10] = ((computed_checksum & 0x00FF)>>0);
 
-    ESP_LOGV(TAG, "MESSAGE REQUEST TO SEND>>: %s",format_hex_pretty(frame, 11).c_str());
+    ESP_LOGV(TAG, "MESSAGE REQUEST TO SEND>>: %s",jk_hex_dump(frame, 11).c_str());
     // Enviar el array de bytes por UART
     std::vector<uint8_t> data_to_send(frame, frame + sizeof(frame) / sizeof(frame[0]));
 
@@ -555,7 +577,7 @@ void JkRS485Sniffer::loop() {
 
     do {
         cont_manage++;
-        ESP_LOGV(TAG, "Buffer before number %d:    %s",cont_manage,format_hex_pretty(&this->rx_buffer_.front(), this->rx_buffer_.size()).c_str());  
+        ESP_LOGV(TAG, "Buffer before number %d:    %s",cont_manage,jk_hex_dump(&this->rx_buffer_.front(), this->rx_buffer_.size()).c_str());  
         response=this->manage_rx_buffer_();
         ESP_LOGV(TAG, "Response:            %d (%s)",response, rx_result_to_string(response));
         if (original_buffer_size==rx_buffer_.size()){
@@ -569,7 +591,7 @@ void JkRS485Sniffer::loop() {
     if (original_buffer_size==0){
       ESP_LOGV(TAG,     "Buffer empty");
 //    } else {
-//      ESP_LOGD(TAG,     "Buffer after at the end:   %s",format_hex_pretty(&this->rx_buffer_.front(), this->rx_buffer_.size()).c_str());
+//      ESP_LOGD(TAG,     "Buffer after at the end:   %s",jk_hex_dump(&this->rx_buffer_.front(), this->rx_buffer_.size()).c_str());
     }
     
     
@@ -916,7 +938,7 @@ uint8_t JkRS485Sniffer::manage_rx_buffer_(void) {
     std::vector<uint8_t> data(this->rx_buffer_.begin(), this->rx_buffer_.begin() + response_size);
     this->rx_frames_ok_++;
     ESP_LOGD(TAG, "Frame received from SLAVE (type: 0x%02X, %d bytes) %02X address", raw[4], data.size(), address);
-    ESP_LOGVV(TAG, "  %s", format_hex_pretty(&data.front(), data.size()).c_str());
+    ESP_LOGVV(TAG, "  %s", jk_hex_dump(&data.front(), data.size()).c_str());
 
     bool found = false;
     for (auto *device : this->devices_) {

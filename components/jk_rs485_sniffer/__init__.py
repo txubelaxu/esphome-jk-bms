@@ -33,7 +33,7 @@ CONFIG_SCHEMA = (
     cv.Schema(
         {
             cv.GenerateID(): cv.declare_id(JkRS485Sniffer),
-            cv.Required(CONF_PROTOCOL_VERSION): cv.enum(
+            cv.Optional(CONF_PROTOCOL_VERSION, default="JK02_32S"): cv.enum(
                 PROTOCOL_VERSION_OPTIONS, upper=True
             ),         
             cv.Optional(CONF_TALK_PIN): pins.internal_gpio_output_pin_schema,

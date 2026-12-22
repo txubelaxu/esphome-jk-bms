@@ -1,7 +1,29 @@
+#include <string>
 #include "jk_rs485_bms.h"
 
 namespace esphome {
 namespace jk_rs485_bms {
+
+namespace {
+// ESPHome 2026.11 removed the std::string-returning format_hex_pretty(). This
+// local helper keeps the same output ("AA.BB.CC (N)") on every ESPHome version.
+std::string jk_hex_dump(const uint8_t *data, size_t length) {
+  static const char HEX_CHARS[] = "0123456789ABCDEF";
+  if (data == nullptr || length == 0)
+    return "";
+  std::string out;
+  out.reserve(length * 3 + 8);
+  for (size_t i = 0; i < length; i++) {
+    if (i > 0)
+      out += '.';
+    out += HEX_CHARS[(data[i] >> 4) & 0x0F];
+    out += HEX_CHARS[data[i] & 0x0F];
+  }
+  out += " (" + std::to_string(length) + ")";
+  return out;
+}
+}  // namespace
+
 
 float uint32_to_float(const uint8_t* byteArray) {
     // Combina los bytes en un uint32_t, asumiendo formato little-endian
@@ -366,7 +388,7 @@ void JkRS485Bms::on_jk_rs485_sniffer_data(const uint8_t &origin_address, const u
         break;
       default:
         ESP_LOGW(TAG, "Unsupported FRAME TYPE (0x%02X)", frame_type);
-        ESP_LOGD(TAG, "  %s", format_hex_pretty(&data.front(), 150).c_str());
+        ESP_LOGD(TAG, "  %s", jk_hex_dump(&data.front(), 150).c_str());
     }
 
     if (frame_type == 0x02) {
@@ -424,8 +446,8 @@ void JkRS485Bms::decode_jk02_cell_info_(const std::vector<uint8_t> &data) {
   }
 
   ESP_LOGI(TAG, "Decoding cell info frame.... [ADDRESS: %02X] %d bytes received", this->address_, data.size());
-  //ESP_LOGVV(TAG, "  %s", format_hex_pretty(&data.front(), 150).c_str());
-  //ESP_LOGVV(TAG, "  %s", format_hex_pretty(&data.front() + 150, data.size() - 150).c_str());
+  //ESP_LOGVV(TAG, "  %s", jk_hex_dump(&data.front(), 150).c_str());
+  //ESP_LOGVV(TAG, "  %s", jk_hex_dump(&data.front() + 150, data.size() - 150).c_str());
 
   // 6 example responses (128+128+44 = 300 bytes per frame)
   //
@@ -935,8 +957,8 @@ void JkRS485Bms::decode_jk02_settings_(const std::vector<uint8_t> &data) {
   }
 
   ESP_LOGI(TAG, "Decoding settings  frame.... [ADDRESS: %02X] %d bytes received", this->address_, data.size());
-  //ESP_LOGVV(TAG, "  %s", format_hex_pretty(&data.front(), 160).c_str());
-  //ESP_LOGVV(TAG, "  %s", format_hex_pretty(&data.front() + 160, data.size() - 160).c_str());
+  //ESP_LOGVV(TAG, "  %s", jk_hex_dump(&data.front(), 160).c_str());
+  //ESP_LOGVV(TAG, "  %s", jk_hex_dump(&data.front() + 160, data.size() - 160).c_str());
 
   float temp_param_value;
 
@@ -1306,7 +1328,7 @@ void JkRS485Bms::update() { this->track_status_online_(); }
 void JkRS485Bms::decode_device_info_(const std::vector<uint8_t> &data) {
 
   // Highest field read below is data[267] (1 byte) - reject short/malformed frames
-  // before indexing into them. This also protects the format_hex_pretty() calls just
+  // before indexing into them. This also protects the jk_hex_dump() calls just
   // below, where `data.size() - 160` would underflow (data.size() is unsigned) on a
   // frame shorter than 160 bytes and pass a huge length into the formatter.
   const size_t min_len = 268;
@@ -1316,8 +1338,8 @@ void JkRS485Bms::decode_device_info_(const std::vector<uint8_t> &data) {
   }
 
   ESP_LOGI(TAG, "Device info frame (%d bytes) received", data.size());
-  ESP_LOGVV(TAG, "  %s", format_hex_pretty(&data.front(), 160).c_str());
-  ESP_LOGVV(TAG, "  %s", format_hex_pretty(&data.front() + 160, data.size() - 160).c_str());
+  ESP_LOGVV(TAG, "  %s", jk_hex_dump(&data.front(), 160).c_str());
+  ESP_LOGVV(TAG, "  %s", jk_hex_dump(&data.front() + 160, data.size() - 160).c_str());
 
   // JK04 (JK-B2A16S v3) response example:
   //

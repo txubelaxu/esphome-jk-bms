@@ -108,6 +108,8 @@ class JkRS485Sniffer : public uart::UARTDevice, public output::TalkPin, public C
 
   void printBuffer(uint16_t max_length);
   uint8_t manage_rx_buffer_(void);
+  void consume_rx_(size_t count);
+  void discard_rx_(size_t count);
   void set_node_availability(uint8_t address,bool value);
   std::string nodes_available_to_string();
 
@@ -147,8 +149,9 @@ class JkRS485Sniffer : public uart::UARTDevice, public output::TalkPin, public C
   bool send_next_write_();
   uint32_t last_jk_rs485_network_activity_{0};
   uint32_t last_jk_rs485_pooling_trial_{0};
-  uint32_t rx_short_checksum_fail_{0};
-  uint32_t rx_request_checksum_fail_{0};
+  bool rx_pending_{false};  // complete frames may be waiting in rx_buffer_ for the next loop
+  uint32_t rx_truncated_{0};
+  uint32_t rx_discarded_bytes_{0};
   uint32_t rx_response_checksum_fail_{0};
   uint32_t rx_preamble_drop_{0};
   uint32_t rx_frames_ok_{0};

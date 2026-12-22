@@ -53,6 +53,7 @@ namespace uart {
 struct UARTDevice {
   int available() { return g_rx.size(); }
   bool read_byte(uint8_t *b) { *b = g_rx.front(); g_rx.pop_front(); return true; }
+  bool read_array(uint8_t *b, size_t n) { while (n--) read_byte(b++); return true; }
   void write_array(const std::vector<uint8_t> &d) { bus_tx(d); }
   void write_array(const uint8_t *d, size_t n) { bus_tx({d, d + n}); }
   void flush() {}

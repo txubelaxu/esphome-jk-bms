@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cstring>
 #include <string>
 #include "jk_rs485_sniffer.h"
@@ -536,10 +537,10 @@ bool JkRS485Sniffer::calculate_next_pooling(void){
 
   if (found==true){
     const uint32_t now=millis();
-    ESP_LOGI(TAG, "POOLING NEXT AVAILABLE... [address:0x%02X] @ %d [%u,%u,%u]",this->pooling_index.node_address,this->pooling_index.frame_type,
-                                                          now-this->rs485_network_node[this->pooling_index.node_address].last_device_settings_request_received_OK,
-                                                          now-this->rs485_network_node[this->pooling_index.node_address].last_cell_info_request_received_OK,
-                                                          now-this->rs485_network_node[this->pooling_index.node_address].last_device_info_request_received_OK);
+    ESP_LOGI(TAG, "POOLING NEXT AVAILABLE... [address:0x%02X] @ %d [%lu,%lu,%lu]",this->pooling_index.node_address,this->pooling_index.frame_type,
+                                                          (unsigned long) (now-this->rs485_network_node[this->pooling_index.node_address].last_device_settings_request_received_OK),
+                                                          (unsigned long) (now-this->rs485_network_node[this->pooling_index.node_address].last_cell_info_request_received_OK),
+                                                          (unsigned long) (now-this->rs485_network_node[this->pooling_index.node_address].last_device_info_request_received_OK));
   } else {
 
   } 
@@ -571,61 +572,42 @@ int JkRS485Sniffer::found_next_node_to_discover(void){
 void JkRS485Sniffer::loop() {
   uint32_t now = millis();
 
-  if (this->rx_buffer_.size()>=RX_BUFFER_MAX_SIZE){
-    ESP_LOGW(TAG, "### Buffer cleared buffer size: %d",this->rx_buffer_.size());
-    this->rx_buffer_.clear();
-  }
-
-  if (this->available()){
-    if ((now-this->last_jk_rs485_network_activity_)>MIN_SILENCE_MILLISECONDS){
-      if (this->act_as_master==false){
-        ESP_LOGD(TAG, "SILENCE: %f ms",(float)(now-this->last_jk_rs485_network_activity_));
-      } else {
-        ESP_LOGI(TAG, "SILENCE: %f ms",(float)(now-this->last_jk_rs485_network_activity_));
+  const size_t pending = this->available();
+  if (pending > 0 || this->rx_pending_) {
+    if (pending > 0) {
+      ESP_LOGV(TAG, "SILENCE: %u ms", (unsigned) (now - this->last_jk_rs485_network_activity_));
+      // What does not fit stays in the UART buffer until the next loop. There is always room:
+      // the parser never leaves a complete frame, nor more than one partial one, behind.
+      const size_t count = std::min(pending, RX_BUFFER_MAX_SIZE - this->rx_buffer_.size());
+      const size_t previous_size = this->rx_buffer_.size();
+      this->rx_buffer_.resize(previous_size + count);
+      if (!this->read_array(this->rx_buffer_.data() + previous_size, count)) {
+        this->rx_buffer_.resize(previous_size);
       }
-    
+      now = millis();
+      this->last_jk_rs485_network_activity_ = now;
     }
 
-    //bulk to Received data to "rx_buffer_"
-    uint8_t byte;
-    while (this->available() && (this->rx_buffer_.size()<RX_BUFFER_MAX_SIZE)) {
-      this->read_byte(&byte);
-      this->rx_buffer_.push_back(byte);
-    }
-    now = millis();
-    this->last_jk_rs485_network_activity_ = now; 
-
-    //manage buffer
-    uint8_t response=0;
-    uint16_t original_buffer_size=rx_buffer_.size();
-    uint8_t cont_manage=0;
-    bool changed=true;
-    ESP_LOGD(TAG, "..........................................");
-
+    // Every result but RX_NEED_MORE / RX_NO_DATA has consumed bytes, so this always ends.
+    // Decoding a response publishes many entities: only one per loop, the rest wait for the next.
+    uint8_t result;
     do {
-        cont_manage++;
-        ESP_LOGV(TAG, "Buffer before number %d:    %s",cont_manage,jk_hex_dump(&this->rx_buffer_.front(), this->rx_buffer_.size()).c_str());  
-        response=this->manage_rx_buffer_();
-        ESP_LOGV(TAG, "Response:            %d (%s)",response, rx_result_to_string(response));
-        if (original_buffer_size==rx_buffer_.size()){
-           changed=false;
-        } else {
-           changed=true;
-           original_buffer_size=this->rx_buffer_.size();   
-        }
-    } while (cont_manage<5 && changed==true && original_buffer_size>=JKPB_RS485_MASTER_SHORT_REQUEST_SIZE);
-    
-    if (original_buffer_size==0){
-      ESP_LOGV(TAG,     "Buffer empty");
-//    } else {
-//      ESP_LOGD(TAG,     "Buffer after at the end:   %s",jk_hex_dump(&this->rx_buffer_.front(), this->rx_buffer_.size()).c_str());
-    }
-    
-    
-       
+      result = this->manage_rx_buffer_();
+      ESP_LOGV(TAG, "RX buffer: %s, %u bytes left", rx_result_to_string(result), (unsigned) this->rx_buffer_.size());
+    } while (result != RX_NEED_MORE && result != RX_NO_DATA && result != RX_PARSED_RESPONSE);
+    this->rx_pending_ = result == RX_PARSED_RESPONSE && !this->rx_buffer_.empty();
+
   } else {
     //NO RX DATA
     if ((now-this->last_jk_rs485_network_activity_)>MIN_SILENCE_NEEDED_BEFORE_SPEAKING_MILLISECONDS){
+      // The bus is idle, so whatever is left is a truncated frame that will never be completed.
+      // Drop it instead of letting it corrupt the next one.
+      if (!this->rx_buffer_.empty()) {
+        this->discard_rx_(this->rx_buffer_.size());
+        this->rx_truncated_++;
+        ESP_LOGD(TAG, "Truncated frame dropped after a silence (%u so far)", (unsigned) this->rx_truncated_);
+      }
+
       //CAN TX REQUEST IF NEEDED
 
       // Pending writes go before any poll, one frame per silence. When the ESP is the master
@@ -792,225 +774,148 @@ void JkRS485Sniffer::detected_master_activity_now(void){
 
 
 
-uint8_t JkRS485Sniffer::manage_rx_buffer_(void) {
-
-  uint8_t address = 0;
-
-  const uint32_t now = millis();
-  const size_t response_size = JKPB_RS485_RESPONSE_SIZE;
-  const size_t header_size = pattern_response_header.size();
-  const size_t short_size = JKPB_RS485_MASTER_SHORT_REQUEST_SIZE;
-  const size_t request_size = JKPB_RS485_MASTER_REQUEST_SIZE;
-  uint8_t result = RX_NEED_MORE;
-
-  if (this->rx_buffer_.empty()) {
-    return(RX_NO_DATA);
-  }
-
-  auto erase_prefix = [&](size_t count) {
-    if (count == 0) {
-      return;
-    }
-    if (count >= this->rx_buffer_.size()) {
-      this->rx_buffer_.clear();
-      return;
-    }
-    this->rx_buffer_.erase(this->rx_buffer_.begin(), this->rx_buffer_.begin() + count);
-  };
-
-  // The preamble location is the same for all three try_parse_* lambdas
-  // below: none of them mutate rx_buffer_ unless they're about to return
-  // true, at which point manage_rx_buffer_() returns immediately without
-  // calling the others. So a single search here replaces what used to be
-  // up to 3 separate std::search() passes over the same buffer per call.
-  auto preamble_it = std::search(this->rx_buffer_.begin(), this->rx_buffer_.end(),
-                                  pattern_response_header.begin(), pattern_response_header.end());
-  const bool preamble_found = (preamble_it != this->rx_buffer_.end());
-  const size_t preamble_index =
-      preamble_found ? std::distance(this->rx_buffer_.begin(), preamble_it) : this->rx_buffer_.size();
-
-  auto try_parse_short_request = [&]() -> bool {
-    if (this->rx_buffer_.size() < short_size) {
-      return false;
-    }
-    if (preamble_found && preamble_index < short_size) {
-      return false;
-    }
-
-    const uint8_t *raw = this->rx_buffer_.data();
-    uint16_t computed_checksum = crc16_c(raw, 6);
-    uint16_t remote_checksum = ((uint16_t(raw[6]) << 8) | (uint16_t(raw[7]) << 0));
-    if (computed_checksum != remote_checksum) {
-      this->rx_short_checksum_fail_++;
-      ESP_LOGV(TAG, "CHECKSUM failed! 0x%04X != 0x%04X (short_fail=%u)", computed_checksum,
-               remote_checksum, this->rx_short_checksum_fail_);
-      result = RX_CHECKSUM_FAIL;
-      return false;
-    }
-
-    address = raw[0];
-    ESP_LOGD(TAG, "Answer received for MASTER (type: SHORT REQUEST for address %02X, %d bytes)", address,
-             short_size);
-    erase_prefix(short_size);
-    result = RX_PARSED_SHORT;
-    return true;
-  };
-
-  auto try_parse_request = [&]() -> bool {
-    if (this->rx_buffer_.size() < request_size) {
-      return false;
-    }
-    const bool try_with_master_request_size = !preamble_found || (preamble_index >= request_size);
-
-    if (!try_with_master_request_size) {
-      return false;
-    }
-
-    const uint8_t *raw = this->rx_buffer_.data();
-    uint16_t computed_checksum = crc16_c(raw, 9);
-    uint16_t remote_checksum = ((uint16_t(raw[9]) << 8) | (uint16_t(raw[10]) << 0));
-    if (computed_checksum != remote_checksum) {
-      this->rx_request_checksum_fail_++;
-      ESP_LOGV(TAG, "CHECKSUM failed! 0x%04X != 0x%04X (req_fail=%u)", computed_checksum,
-               remote_checksum, this->rx_request_checksum_fail_);
-      result = RX_CHECKSUM_FAIL;
-      return false;
-    }
-
-    address = raw[0];
-    ESP_LOGI(TAG, "REAL master is speaking to address 0x%02X (request)", address);
-    this->rs485_network_node[0].last_message_received = now;
-    this->detected_master_activity_now();
-    this->set_node_availability(0, 1);
-    erase_prefix(request_size);
-    result = RX_PARSED_REQUEST;
-    return true;
-  };
-
-  auto try_parse_response = [&]() -> bool {
-    if (this->rx_buffer_.size() < response_size) {
-      return false;
-    }
-
-    if (preamble_found) {
-      if (preamble_index > 0) {
-        erase_prefix(preamble_index);
-        this->rx_preamble_drop_++;
-        result = RX_RESYNC;
-      }
-      if (this->rx_buffer_.size() < response_size) {
-        return true;
-      }
-    } else {
-      // rx_buffer_.size() >= response_size >= header_size is already
-      // guaranteed by the check at the top of this lambda, so this always
-      // runs; keep the last (header_size - 1) bytes in case they're the
-      // start of a preamble split across UART reads.
-      size_t keep = (header_size > 0) ? header_size - 1 : 0;
-      if (this->rx_buffer_.size() > keep) {
-        erase_prefix(this->rx_buffer_.size() - keep);
-      }
-      this->rx_preamble_drop_++;
-      ESP_LOGV(TAG, "No preamble found, dropping buffer (preamble_drop=%u)", this->rx_preamble_drop_);
-      result = RX_RESYNC;
-      return true;
-    }
-
-    const uint8_t *raw = this->rx_buffer_.data();
-    uint8_t computed_checksum = chksum(raw, JKPB_RS485_NUMBER_OF_ELEMENTS_TO_COMPUTE_CHECKSUM);
-    uint8_t remote_checksum = raw[JKPB_RS485_CHECKSUM_INDEX];
-
-    if (raw[JKPB_RS485_FRAME_TYPE_ADDRESS]==1) {
-      address = raw[JKPB_RS485_FRAME_TYPE_ADDRESS_FOR_FRAME_TYPE_x01 + 6];
-    } else {
-      address = raw[JKPB_RS485_ADDRESS_OF_RS485_ADDRESS];
-    }
-
-    if (computed_checksum != remote_checksum) {
-      this->rx_response_checksum_fail_++;
-      ESP_LOGW(TAG, "CHECKSUM failed! 0x%02X != 0x%02X (resp_fail=%u)", computed_checksum,
-               remote_checksum, this->rx_response_checksum_fail_);
-      // Search starts at begin()+1, so index_next is always >0 whether or
-      // not a next preamble is found (search miss -> index_next == size()).
-      // erase_prefix() already clears the buffer when count >= size(), so
-      // this single call covers both outcomes.
-      auto it_next = std::search(this->rx_buffer_.begin() + 1, this->rx_buffer_.end(),
-                                 pattern_response_header.begin(), pattern_response_header.end());
-      size_t index_next = std::distance(this->rx_buffer_.begin(), it_next);
-      erase_prefix(index_next);
-      result = RX_CHECKSUM_FAIL;
-      return true;
-    }
-
-    // rs485_network_node[] only has 16 slots (valid addresses 0-15), but
-    // `address` comes straight from a wire byte (0-255) and is only range-
-    // checked a few lines below (address > 15). This write used to happen
-    // BEFORE that check, so any frame with a valid checksum but an
-    // out-of-range address byte corrupted memory past the end of the array.
-    // Found via code review, 2026-08-18.
-    if (address <= 15) {
-      this->rs485_network_node[address].last_message_received = now;
-      this->rs485_network_node[address].missed_requests = 0;
-    }
-    if (address == 0) {
-      last_master_activity = now;
-    } else if (address > 15) {
-      ESP_LOGV(TAG, "(this->rx_buffer_.size():%03d) [address 0x%02X] Frame Type 0x%02X | CHECKSUM is correct",
-               this->rx_buffer_.size(), address, raw[JKPB_RS485_FRAME_TYPE_ADDRESS]);
-      this->rx_buffer_.clear();
-      result = RX_PARSED_RESPONSE;
-      return true;
-    } else {
-      this->set_node_availability(address, 1);
-    }
-
-    std::vector<uint8_t> data(this->rx_buffer_.begin(), this->rx_buffer_.begin() + response_size);
-    this->rx_frames_ok_++;
-    ESP_LOGD(TAG, "Frame received from SLAVE (type: 0x%02X, %d bytes) %02X address", raw[4], data.size(), address);
-    ESP_LOGVV(TAG, "  %s", jk_hex_dump(&data.front(), data.size()).c_str());
-
-    bool found = false;
-    for (auto *device : this->devices_) {
-      device->on_jk_rs485_sniffer_data(address, raw[JKPB_RS485_FRAME_TYPE_ADDRESS], data, this->nodes_available);
-      found = true;
-    }
-
-    if (!found) {
-      ESP_LOGW(TAG, "Got JkRS485 but no recipients to send [frame type:0x%02X] 0x%02X!",
-               raw[JKPB_RS485_FRAME_TYPE_ADDRESS], address);
-    }
-
-    erase_prefix(response_size);
-    result = RX_PARSED_RESPONSE;
-    return true;
-  };
-
-  /*
-  const size_t free_heap = heap_caps_get_largest_free_block(MALLOC_CAP_8BIT);
-  ESP_LOGV(TAG, "free_heap %f kBytes [buffer: %d bytes]",((float)free_heap/1024),this->rx_buffer_.size());
-  */
-  if (try_parse_short_request()) {
-    return(result);
-  }
-  if (try_parse_request()) {
-    return(result);
-  }
-  if (try_parse_response()) {
-    return(result);
-  }
-
-  return(result);
+// Removes bytes that belong to no valid frame
+void JkRS485Sniffer::discard_rx_(size_t count) {
+  this->rx_discarded_bytes_ += count;
+  this->consume_rx_(count);
 }
 
+void JkRS485Sniffer::consume_rx_(size_t count) {
+  count = std::min(count, this->rx_buffer_.size());
+  this->rx_buffer_.erase(this->rx_buffer_.begin(), this->rx_buffer_.begin() + count);
+}
+
+// Takes one step on rx_buffer_. The bus carries three kinds of frames:
+//   short     8 bytes, CRC16 on the first 6: answer of a BMS to a write or to a poll
+//   request  11 bytes, CRC16 on the first 9: poll or write sent by the real master
+//   response 308 bytes, 55 AA EB 90 preamble and 8-bit sum: data sent by a BMS
+// The first two have no preamble, so they are searched at every offset ahead of the first
+// preamble. Bytes that cannot start a frame are dropped at once: noise or the remains of a
+// damaged frame never hide the valid frames that follow.
+uint8_t JkRS485Sniffer::manage_rx_buffer_(void) {
+  if (this->rx_buffer_.empty()) {
+    return RX_NO_DATA;
+  }
+
+  const uint8_t *raw = this->rx_buffer_.data();
+  const size_t size = this->rx_buffer_.size();
+  const size_t preamble_index = std::distance(
+      this->rx_buffer_.begin(), std::search(this->rx_buffer_.begin(), this->rx_buffer_.end(),
+                                            pattern_response_header.begin(), pattern_response_header.end()));
+  const bool preamble_found = preamble_index < size;
+
+  auto crc_ok = [raw](size_t at, size_t length) {
+    return crc16_c(raw + at, length - 2) == ((uint16_t(raw[at + length - 2]) << 8) | raw[at + length - 1]);
+  };
+
+  for (size_t i = 0; i + JKPB_RS485_MASTER_SHORT_REQUEST_SIZE <= preamble_index; i++) {
+    // Away from the start of the buffer, also require a plausible address and function: it
+    // makes a chance match of the CRC inside damaged data very unlikely.
+    if (i > 0 && (raw[i] > 0x0F || raw[i + 1] != 0x10)) {
+      continue;
+    }
+    const uint8_t address = raw[i];
+    if (crc_ok(i, JKPB_RS485_MASTER_SHORT_REQUEST_SIZE)) {
+      ESP_LOGD(TAG, "Short answer for address 0x%02X received", address);
+      this->discard_rx_(i);
+      this->consume_rx_(JKPB_RS485_MASTER_SHORT_REQUEST_SIZE);
+      return RX_PARSED_SHORT;
+    }
+    if (i + JKPB_RS485_MASTER_REQUEST_SIZE <= preamble_index && crc_ok(i, JKPB_RS485_MASTER_REQUEST_SIZE)) {
+      ESP_LOGD(TAG, "REAL master is speaking to address 0x%02X (request)", address);
+      this->discard_rx_(i);
+      this->consume_rx_(JKPB_RS485_MASTER_REQUEST_SIZE);
+      this->rs485_network_node[0].last_message_received = millis();
+      this->detected_master_activity_now();
+      this->set_node_availability(0, 1);
+      return RX_PARSED_REQUEST;
+    }
+  }
+
+  if (!preamble_found) {
+    // Only the last bytes can still be the start of a frame (or of a preamble)
+    const size_t keep = JKPB_RS485_MASTER_REQUEST_SIZE - 1;
+    if (size <= keep) {
+      return RX_NEED_MORE;
+    }
+    this->discard_rx_(size - keep);
+    return RX_RESYNC;
+  }
+  if (preamble_index > 0) {
+    this->discard_rx_(preamble_index);
+    this->rx_preamble_drop_++;
+    return RX_RESYNC;
+  }
+
+  // A second preamble inside the frame means that it was cut and the next one follows. The
+  // 8-bit sum alone would accept 1 in 256 of these joined frames and lose the good one.
+  const auto frame_end = this->rx_buffer_.begin() + std::min<size_t>(size, JKPB_RS485_RESPONSE_SIZE);
+  const auto next_preamble = std::search(this->rx_buffer_.begin() + pattern_response_header.size(), frame_end,
+                                         pattern_response_header.begin(), pattern_response_header.end());
+  if (next_preamble != frame_end) {
+    // Only the preamble is dropped: a request may sit between the two
+    this->discard_rx_(pattern_response_header.size());
+    this->rx_truncated_++;
+    return RX_RESYNC;
+  }
+  if (size < JKPB_RS485_RESPONSE_SIZE) {
+    return RX_NEED_MORE;
+  }
+
+  const uint8_t computed_checksum = chksum(raw, JKPB_RS485_NUMBER_OF_ELEMENTS_TO_COMPUTE_CHECKSUM);
+  const uint8_t remote_checksum = raw[JKPB_RS485_CHECKSUM_INDEX];
+  if (computed_checksum != remote_checksum) {
+    this->rx_response_checksum_fail_++;
+    ESP_LOGW(TAG, "CHECKSUM failed! 0x%02X != 0x%02X (resp_fail=%u)", computed_checksum, remote_checksum,
+             (unsigned) this->rx_response_checksum_fail_);
+    // Drop the preamble only: if the frame was truncated, valid ones may follow in the buffer
+    this->discard_rx_(pattern_response_header.size());
+    return RX_CHECKSUM_FAIL;
+  }
+
+  const uint8_t frame_type = raw[JKPB_RS485_FRAME_TYPE_ADDRESS];
+  const uint8_t address = frame_type == 1 ? raw[JKPB_RS485_FRAME_TYPE_ADDRESS_FOR_FRAME_TYPE_x01 + 6]
+                                          : raw[JKPB_RS485_ADDRESS_OF_RS485_ADDRESS];
+  // The address is a raw byte from the wire and rs485_network_node[] only has 16 slots. An
+  // impossible one means damaged data that got past the sum: look for a valid frame inside.
+  if (address > 15) {
+    ESP_LOGW(TAG, "Response with invalid address 0x%02X ignored", address);
+    this->discard_rx_(pattern_response_header.size());
+    return RX_CHECKSUM_FAIL;
+  }
+
+  const std::vector<uint8_t> data(this->rx_buffer_.begin(), this->rx_buffer_.begin() + JKPB_RS485_RESPONSE_SIZE);
+  this->consume_rx_(JKPB_RS485_RESPONSE_SIZE);
+
+  const uint32_t now = millis();
+  this->rx_frames_ok_++;
+  this->rs485_network_node[address].last_message_received = now;
+  this->rs485_network_node[address].missed_requests = 0;
+  if (address == 0) {
+    this->last_master_activity = now;
+  } else {
+    this->set_node_availability(address, 1);
+  }
+
+  ESP_LOGD(TAG, "Response from address 0x%02X (type 0x%02X)", address, frame_type);
+  ESP_LOGVV(TAG, "  %s", jk_hex_dump(data.data(), data.size()).c_str());
+  if (this->devices_.empty()) {
+    ESP_LOGW(TAG, "Response from address 0x%02X but no jk_rs485_bms is configured", address);
+  }
+  for (auto *device : this->devices_) {
+    device->on_jk_rs485_sniffer_data(address, frame_type, data, this->nodes_available);
+  }
+  return RX_PARSED_RESPONSE;
+}
 
 
 void JkRS485Sniffer::dump_config() {
   ESP_LOGCONFIG(TAG, "JkRS485Sniffer:");
   ESP_LOGCONFIG(TAG, "  RX timeout: %d ms", this->rx_timeout_);
-  ESP_LOGCONFIG(TAG, "  RX frames OK: %u", this->rx_frames_ok_);
-  ESP_LOGCONFIG(TAG, "  RX preamble drops: %u", this->rx_preamble_drop_);
-  ESP_LOGCONFIG(TAG, "  RX checksum failures: short=%u request=%u response=%u",
-                this->rx_short_checksum_fail_, this->rx_request_checksum_fail_, this->rx_response_checksum_fail_);
+  ESP_LOGCONFIG(TAG, "  RX frames OK: %u, checksum failures: %u", (unsigned) this->rx_frames_ok_,
+                (unsigned) this->rx_response_checksum_fail_);
+  ESP_LOGCONFIG(TAG, "  RX resyncs: %u, truncated: %u, discarded bytes: %u", (unsigned) this->rx_preamble_drop_,
+                (unsigned) this->rx_truncated_, (unsigned) this->rx_discarded_bytes_);
 }
 float JkRS485Sniffer::get_setup_priority() const {
   // After UART bus

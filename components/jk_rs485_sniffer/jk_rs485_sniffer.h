@@ -1,5 +1,7 @@
 #pragma once
 
+#include <deque>
+
 #include "esphome/core/component.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/log.h"
@@ -51,6 +53,8 @@ class JkRS485Sniffer : public uart::UARTDevice, public output::TalkPin, public C
         rs485_network_node[cont].counter_cell_info_received=0;
         rs485_network_node[cont].counter_device_settings_received=0;
         rs485_network_node[cont].counter_device_info_received=0;  
+        rs485_network_node[cont].last_poll_sent=0;
+        rs485_network_node[cont].missed_requests=0;
     }    
     last_master_activity=0;
     last_message_received_acting_as_master=0;
@@ -67,7 +71,6 @@ class JkRS485Sniffer : public uart::UARTDevice, public output::TalkPin, public C
     for (uint8_t cont = 0; cont < 16; cont++) {
         nodes_available.push_back('0');
     }
-    nodes_available.push_back('\0');
 
     // Reserve upfront so filling rx_buffer_ at runtime doesn't repeatedly
     // reallocate/copy as it grows towards its cap.
@@ -100,6 +103,7 @@ class JkRS485Sniffer : public uart::UARTDevice, public output::TalkPin, public C
   uint32_t last_master_activity;
   uint32_t last_message_received_acting_as_master;
   uint32_t last_network_scan;
+  uint8_t device_info_index_{0};  // real master present: last slave asked for its device info
 
 
   void printBuffer(uint16_t max_length);
@@ -129,7 +133,18 @@ class JkRS485Sniffer : public uart::UARTDevice, public output::TalkPin, public C
 
   std::vector<uint8_t> rx_buffer_;
   uint16_t rx_timeout_{50};
-  bool broadcast_changes_to_all_bms_;
+  bool broadcast_changes_to_all_bms_{false};
+
+  // Writes to the BMSs (numbers, switches), sent one per bus silence by loop()
+  struct PendingWrite {
+    uint8_t frame[13];
+    uint8_t size;
+    uint8_t address;
+  };
+  std::deque<PendingWrite> write_queue_;
+  void send_frame_(const uint8_t *frame, size_t size, uint8_t address);
+  void enqueue_write_(const uint8_t *frame, size_t size, uint8_t address);
+  bool send_next_write_();
   uint32_t last_jk_rs485_network_activity_{0};
   uint32_t last_jk_rs485_pooling_trial_{0};
   uint32_t rx_short_checksum_fail_{0};
@@ -161,6 +176,8 @@ class JkRS485Sniffer : public uart::UARTDevice, public output::TalkPin, public C
      uint16_t counter_cell_info_received;
      uint16_t counter_device_settings_received;
      uint16_t counter_device_info_received;      
+     uint32_t last_poll_sent;   // last poll (not the writes), ESP acting as master only
+     uint8_t missed_requests;   // consecutive polls without any frame received
   };
   struct struct_rs485_network_node rs485_network_node[16];
   

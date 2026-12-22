@@ -177,7 +177,7 @@ NUMBERS = {
     CONF_MAX_DISCHARGING_CURRENT:                           [0x0038, 0x10,   0x04,  3,  0],
     CONF_DISCHARGING_OVERCURRENT_PROTECTION_DELAY:          [0x003C, 0x10,   0x04,  0,  0],
     CONF_DISCHARGING_OVERCURRENT_PROTECTION_RECOVERY_DELAY: [0x0040, 0x10,   0x04,  0,  0],
-    CONF_SHORT_CIRCUIT_PROTECTION_DELAY:                    [0x0080, 0x10,   0x04,  6,  0],
+    CONF_SHORT_CIRCUIT_PROTECTION_DELAY:                    [0x0080, 0x10,   0x04,  0,  0],      # us in the register map, not scaled
     CONF_SHORT_CIRCUIT_PROTECTION_RECOVERY_DELAY:           [0x0044, 0x10,   0x04,  0,  0],
     CONF_MAX_BALANCING_CURRENT:                             [0x0048, 0x10,   0x04,  3,  0],
     #
@@ -196,7 +196,7 @@ NUMBERS = {
     # byte (third_element_of_frame) must be 0x11, not 0x10 - confirmed against the
     # manufacturer's register map (docs/register_map_1029228503.pdf), block 0x1000,
     # offset 0x010C "TIMProdischarge".
-    CONF_PRECHARGING_TIME_FROM_DISCHARGE:                   [0x010C, 0x11,   0x04,  3,  0],
+    CONF_PRECHARGING_TIME_FROM_DISCHARGE:                   [0x010C, 0x11,   0x04,  0,  0],      # s in the register map, not scaled
 
     CONF_CELL_REQUEST_CHARGE_VOLTAGE_TIME:                  [0x0104, 0x15,   0x02,  1,  0],
     CONF_CELL_REQUEST_FLOAT_VOLTAGE_TIME:                   [0x0104, 0x15,   0x02,  1,  0],
@@ -532,7 +532,7 @@ CONFIG_SCHEMA = JK_RS485_BMS_COMPONENT_SCHEMA.extend(
                 cv.Optional(CONF_UNIT_OF_MEASUREMENT, default=UNIT_AMPERE_HOURS): cv.string_strict,
                 cv.Optional(CONF_ICON, default=ICON_BATTERY_CAPACITY_TOTAL_SETTING): cv.icon,             
                 cv.Optional(CONF_MIN_VALUE, default=0): cv.float_,
-                cv.Optional(CONF_MAX_VALUE, default=500): cv.float_,
+                cv.Optional(CONF_MAX_VALUE, default=3000): cv.float_,
                 cv.Optional(CONF_STEP, default=0.001): cv.float_,
             }
         ),       

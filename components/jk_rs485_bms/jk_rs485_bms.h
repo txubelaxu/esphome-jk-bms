@@ -710,13 +710,16 @@ class JkRS485Bms : public PollingComponent, public jk_rs485_sniffer::JkRS485Snif
   bool cellinfo_ok_{false};
   bool voltage_ok_{false};
   bool soc_ok_{false};
+  bool device_info_ok_{false};
+  uint16_t switches_register_raw_{0};  // register 0x1114 as last read from the BMS
   uint32_t last_settings_ms_{0};
   uint32_t last_cellinfo_ms_{0};
   static constexpr uint32_t ONLINE_DATA_MAX_AGE_MS = 60000;
-  static constexpr uint32_t OFFLINE_TIMEOUT_MS = 60000;
+  static constexpr uint32_t OFFLINE_TIMEOUT_MIN_MS = 30000;
 
   void on_status_data_(const std::vector<uint8_t> &data);
   void publish_state_(binary_sensor::BinarySensor *binary_sensor, const bool &state);
+  void invalidate_state_(binary_sensor::BinarySensor *binary_sensor);
   void publish_state_(sensor::Sensor *sensor, float value);
   void publish_state_(JkRS485BmsSwitch *obj, const bool &state);
   void publish_state_(JkRS485BmsNumber *number, float value);  
@@ -784,21 +787,21 @@ class JkRS485Bms : public PollingComponent, public jk_rs485_sniffer::JkRS485Snif
   }
 
   private:
-    JkRS485BmsSwitch *precharging_switch_;
-    JkRS485BmsSwitch *charging_switch_;
-    JkRS485BmsSwitch *discharging_switch_;
-    JkRS485BmsSwitch *balancer_switch_;
-    JkRS485BmsSwitch *emergency_switch_;
-    JkRS485BmsSwitch *heating_switch_;
-    JkRS485BmsSwitch *charging_float_mode_switch_;
-    JkRS485BmsSwitch *disable_temperature_sensors_switch_;
-    JkRS485BmsSwitch *display_always_on_switch_;
-    JkRS485BmsSwitch *smart_sleep_on_switch_;
-    JkRS485BmsSwitch *timed_stored_data_switch_;
-    JkRS485BmsSwitch *disable_pcl_module_switch_;
-    JkRS485BmsSwitch *gps_heartbeat_switch_;
-    JkRS485BmsSwitch *port_selection_switch_;
-    JkRS485BmsSwitch *special_charger_switch_;  
+    JkRS485BmsSwitch *precharging_switch_{nullptr};
+    JkRS485BmsSwitch *charging_switch_{nullptr};
+    JkRS485BmsSwitch *discharging_switch_{nullptr};
+    JkRS485BmsSwitch *balancer_switch_{nullptr};
+    JkRS485BmsSwitch *emergency_switch_{nullptr};
+    JkRS485BmsSwitch *heating_switch_{nullptr};
+    JkRS485BmsSwitch *charging_float_mode_switch_{nullptr};
+    JkRS485BmsSwitch *disable_temperature_sensors_switch_{nullptr};
+    JkRS485BmsSwitch *display_always_on_switch_{nullptr};
+    JkRS485BmsSwitch *smart_sleep_on_switch_{nullptr};
+    JkRS485BmsSwitch *timed_stored_data_switch_{nullptr};
+    JkRS485BmsSwitch *disable_pcl_module_switch_{nullptr};
+    JkRS485BmsSwitch *gps_heartbeat_switch_{nullptr};
+    JkRS485BmsSwitch *port_selection_switch_{nullptr};
+    JkRS485BmsSwitch *special_charger_switch_{nullptr};  
 
     text_sensor::TextSensor *battery_type_text_sensor_;
     text_sensor::TextSensor *password_text_sensor_;
@@ -969,43 +972,43 @@ class JkRS485Bms : public PollingComponent, public jk_rs485_sniffer::JkRS485Snif
 
 
     
-    JkRS485BmsNumber *cell_smart_sleep_voltage_number_;
-    JkRS485BmsNumber *cell_undervoltage_protection_number_;  
-    JkRS485BmsNumber *cell_undervoltage_protection_recovery_number_;    
-    JkRS485BmsNumber *cell_overvoltage_protection_number_;  
-    JkRS485BmsNumber *cell_overvoltage_protection_recovery_number_; 
-    JkRS485BmsNumber *cell_balancing_trigger_voltage_number_; 
-    JkRS485BmsNumber *cell_soc100_voltage_number_;
-    JkRS485BmsNumber *cell_soc0_voltage_number_; 
-    JkRS485BmsNumber *cell_request_charge_voltage_number_; 
-    JkRS485BmsNumber *cell_request_float_voltage_number_; 
-    JkRS485BmsNumber *cell_power_off_voltage_number_;
-    JkRS485BmsNumber *cell_balancing_starting_voltage_number_;
-    JkRS485BmsNumber *max_charging_current_number_;    
-    JkRS485BmsNumber *charging_overcurrent_protection_delay_number_;  
-    JkRS485BmsNumber *charging_overcurrent_protection_recovery_delay_number_;  
-    JkRS485BmsNumber *max_discharging_current_number_;    
-    JkRS485BmsNumber *discharging_overcurrent_protection_delay_number_;  
-    JkRS485BmsNumber *discharging_overcurrent_protection_recovery_delay_number_;  
-    JkRS485BmsNumber *short_circuit_protection_delay_number_;     
-    JkRS485BmsNumber *short_circuit_protection_recovery_delay_number_; 
-    JkRS485BmsNumber *max_balancing_current_number_; 
+    JkRS485BmsNumber *cell_smart_sleep_voltage_number_{nullptr};
+    JkRS485BmsNumber *cell_undervoltage_protection_number_{nullptr};  
+    JkRS485BmsNumber *cell_undervoltage_protection_recovery_number_{nullptr};    
+    JkRS485BmsNumber *cell_overvoltage_protection_number_{nullptr};  
+    JkRS485BmsNumber *cell_overvoltage_protection_recovery_number_{nullptr}; 
+    JkRS485BmsNumber *cell_balancing_trigger_voltage_number_{nullptr}; 
+    JkRS485BmsNumber *cell_soc100_voltage_number_{nullptr};
+    JkRS485BmsNumber *cell_soc0_voltage_number_{nullptr}; 
+    JkRS485BmsNumber *cell_request_charge_voltage_number_{nullptr}; 
+    JkRS485BmsNumber *cell_request_float_voltage_number_{nullptr}; 
+    JkRS485BmsNumber *cell_power_off_voltage_number_{nullptr};
+    JkRS485BmsNumber *cell_balancing_starting_voltage_number_{nullptr};
+    JkRS485BmsNumber *max_charging_current_number_{nullptr};    
+    JkRS485BmsNumber *charging_overcurrent_protection_delay_number_{nullptr};  
+    JkRS485BmsNumber *charging_overcurrent_protection_recovery_delay_number_{nullptr};  
+    JkRS485BmsNumber *max_discharging_current_number_{nullptr};    
+    JkRS485BmsNumber *discharging_overcurrent_protection_delay_number_{nullptr};  
+    JkRS485BmsNumber *discharging_overcurrent_protection_recovery_delay_number_{nullptr};  
+    JkRS485BmsNumber *short_circuit_protection_delay_number_{nullptr};     
+    JkRS485BmsNumber *short_circuit_protection_recovery_delay_number_{nullptr}; 
+    JkRS485BmsNumber *max_balancing_current_number_{nullptr}; 
 
-    JkRS485BmsNumber *charging_overtemperature_protection_number_; 
-    JkRS485BmsNumber *charging_overtemperature_protection_recovery_number_; 
-    JkRS485BmsNumber *discharging_overtemperature_protection_number_; 
-    JkRS485BmsNumber *discharging_overtemperature_protection_recovery_number_; 
-    JkRS485BmsNumber *charging_lowtemperature_protection_number_; 
-    JkRS485BmsNumber *charging_lowtemperature_protection_recovery_number_; 
-    JkRS485BmsNumber *mos_overtemperature_protection_number_; 
-    JkRS485BmsNumber *mos_overtemperature_protection_recovery_number_;
+    JkRS485BmsNumber *charging_overtemperature_protection_number_{nullptr}; 
+    JkRS485BmsNumber *charging_overtemperature_protection_recovery_number_{nullptr}; 
+    JkRS485BmsNumber *discharging_overtemperature_protection_number_{nullptr}; 
+    JkRS485BmsNumber *discharging_overtemperature_protection_recovery_number_{nullptr}; 
+    JkRS485BmsNumber *charging_lowtemperature_protection_number_{nullptr}; 
+    JkRS485BmsNumber *charging_lowtemperature_protection_recovery_number_{nullptr}; 
+    JkRS485BmsNumber *mos_overtemperature_protection_number_{nullptr}; 
+    JkRS485BmsNumber *mos_overtemperature_protection_recovery_number_{nullptr};
 
-    JkRS485BmsNumber *cell_count_settings_number_;
-    JkRS485BmsNumber *battery_capacity_total_settings_number_;
-    JkRS485BmsNumber *precharging_time_from_discharge_number_;
+    JkRS485BmsNumber *cell_count_settings_number_{nullptr};
+    JkRS485BmsNumber *battery_capacity_total_settings_number_{nullptr};
+    JkRS485BmsNumber *precharging_time_from_discharge_number_{nullptr};
 
-    JkRS485BmsNumber *cell_request_charge_voltage_time_number_;
-    JkRS485BmsNumber *cell_request_float_voltage_time_number_;
+    JkRS485BmsNumber *cell_request_charge_voltage_time_number_{nullptr};
+    JkRS485BmsNumber *cell_request_float_voltage_time_number_{nullptr};
 
     
 

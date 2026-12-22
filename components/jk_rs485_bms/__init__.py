@@ -19,7 +19,7 @@ CONFIG_SCHEMA = (
     cv.Schema(
         {
             cv.GenerateID(): cv.declare_id(JkRS485Bms),
-            cv.Required(CONF_RS485_ADDRESS): cv.int_,
+            cv.Required(CONF_RS485_ADDRESS): cv.int_range(min=0x00, max=0x0F),
         }
     )
     .extend(cv.polling_component_schema("5s"))

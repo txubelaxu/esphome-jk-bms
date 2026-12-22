@@ -1,3 +1,4 @@
+#include <cstring>
 #include <string>
 #include "jk_rs485_sniffer.h"
 
@@ -54,6 +55,12 @@ static const uint16_t TIME_BETWEEN_CONSECUTIVE_REQUEST_SENDINGS_TO_SAME_SLAVE=25
 
 static const uint16_t TIME_BETWEEN_NETWORK_SCAN_MILLISECONDS=500;  // mejorar
 static const uint16_t NO_MESSAGE_RECEIVED_TIME_SET_AS_UNAVAILABLE_MILLISECONDS = 10000;
+// ESP acting as master: a node is set unavailable after this many consecutive polls
+// without answer. A time limit does not work there: with many BMSs on the bus each one
+// is only polled every few seconds.
+static const uint8_t MAX_MISSED_REQUESTS = 3;
+// Writes waiting for a bus silence. A broadcast change takes one entry per BMS.
+static const size_t WRITE_QUEUE_MAX_SIZE = 32;
 
 enum RxParseResult : uint8_t {
   RX_NO_DATA = 0,
@@ -184,10 +191,17 @@ void JkRS485Sniffer::handle_bms2sniffer_switch_or_number_uint32_event(std::uint8
     send_command_switch_or_number_to_slave_uint32(slave_address,third_element_of_frame,register_address,value);
   }
 
-  if (this->broadcast_changes_to_all_bms_==true){
+  // The charging (0x1070) and discharging (0x1074) switches are never broadcast: with
+  // batteries in parallel, one click would cut the whole bank.
+  const bool never_broadcast =
+      third_element_of_frame == 0x10 && (register_address == 0x0070 || register_address == 0x0074);
+  if (this->broadcast_changes_to_all_bms_ && never_broadcast) {
+    ESP_LOGI(TAG, "Charging/discharging switch written to address 0x%02X only, not broadcast", slave_address);
+  }
+
+  if (this->broadcast_changes_to_all_bms_ && !never_broadcast){
     for (uint8_t j = 1; j < 16; ++j) {
         if (rs485_network_node[j].available && slave_address!=j) {
-            delayMicroseconds(50000);
             send_command_switch_or_number_to_slave_uint32(j,third_element_of_frame,register_address,value);
         }
     }
@@ -220,7 +234,6 @@ void JkRS485Sniffer::handle_bms2sniffer_switch_or_number_int32_event(std::uint8_
   if (this->broadcast_changes_to_all_bms_==true){
     for (uint8_t j = 1; j < 16; ++j) {
         if (rs485_network_node[j].available && slave_address!=j) {
-            delayMicroseconds(50000);
             send_command_switch_or_number_to_slave_int32(j,third_element_of_frame,register_address,value);
         }
     }
@@ -248,7 +261,6 @@ void JkRS485Sniffer::handle_bms2sniffer_switch_or_number_uint16_event(std::uint8
   if (this->broadcast_changes_to_all_bms_==true){
     for (uint8_t j = 1; j < 16; ++j) {
         if (rs485_network_node[j].available && slave_address!=j) {
-            delayMicroseconds(50000);
             send_command_switch_or_number_to_slave_uint16(j,third_element_of_frame,register_address,value);
             rs485_network_node[j].last_device_info_request_received_OK=0;
         }
@@ -259,6 +271,60 @@ void JkRS485Sniffer::handle_bms2sniffer_switch_or_number_uint16_event(std::uint8
   
 
 //  return (status == 0);
+}
+
+void JkRS485Sniffer::send_frame_(const uint8_t *frame, size_t size, uint8_t address) {
+  if (talk_pin_needed_) { this->talk_pin_->digital_write(1); }
+  delayMicroseconds(50); //50us
+  this->write_array(frame, size);
+  this->flush();
+  if (talk_pin_needed_) { this->talk_pin_->digital_write(0); }
+  delayMicroseconds(50); //50us
+
+  const uint32_t now=millis();
+  this->rs485_network_node[address].last_request_sent=now;
+  this->last_jk_rs485_network_activity_=now;
+}
+
+// Queues a write. loop() sends it once the bus is silent, instead of right away from the
+// number/switch control() call, where it could collide with a frame already on the bus.
+void JkRS485Sniffer::enqueue_write_(const uint8_t *frame, size_t size, uint8_t address) {
+  if (size > sizeof(PendingWrite::frame) || address > 15) {
+    ESP_LOGE(TAG, "Invalid write (address 0x%02X, %u bytes), ignoring", address, (unsigned) size);
+    return;
+  }
+  // A newer value for a register that is still waiting replaces the older one: dragging a
+  // slider in Home Assistant would otherwise fill the queue and drop the final value.
+  for (auto &queued : this->write_queue_) {
+    if (queued.address == address && queued.size == size && memcmp(queued.frame, frame, 4) == 0) {
+      memcpy(queued.frame, frame, size);
+      return;
+    }
+  }
+  if (this->write_queue_.size() >= WRITE_QUEUE_MAX_SIZE) {
+    ESP_LOGW(TAG, "Write queue full, write to address 0x%02X dropped", address);
+    return;
+  }
+  PendingWrite pending{};
+  memcpy(pending.frame, frame, size);
+  pending.size = size;
+  pending.address = address;
+  this->write_queue_.push_back(pending);
+}
+
+// Sends the oldest pending write. Returns true when a frame was sent.
+bool JkRS485Sniffer::send_next_write_() {
+  while (!this->write_queue_.empty()) {
+    const PendingWrite pending = this->write_queue_.front();
+    this->write_queue_.pop_front();
+    if (!this->rs485_network_node[pending.address].available) {
+      ESP_LOGW(TAG, "Address 0x%02X no longer available, queued write dropped", pending.address);
+      continue;
+    }
+    this->send_frame_(pending.frame, pending.size, pending.address);
+    return true;
+  }
+  return false;
 }
 
 void JkRS485Sniffer::send_command_switch_or_number_to_slave_uint32(std::uint8_t slave_address, std::uint8_t third_element_of_frame, std::uint16_t register_address, std::uint32_t value) {
@@ -297,19 +363,7 @@ void JkRS485Sniffer::send_command_switch_or_number_to_slave_uint32(std::uint8_t 
 
 
   ESP_LOGD(TAG, "MESSAGE REQUEST TO SEND switch >>: %s",jk_hex_dump(frame, size).c_str());
-//  // Enviar el array de bytes por UART
-  std::vector<uint8_t> data_to_send(frame, frame + size / sizeof(frame[0]));
-
-  if (talk_pin_needed_) { this->talk_pin_->digital_write(1); }
-  delayMicroseconds(50); //50us
-  this->write_array(data_to_send);
-  this->flush();
-  if (talk_pin_needed_) { this->talk_pin_->digital_write(0); } 
-  delayMicroseconds(50); //50us
-   
-  const uint32_t now=millis();
-  this->rs485_network_node[slave_address].last_request_sent=now;  
-  this->last_jk_rs485_network_activity_=now;   
+  this->enqueue_write_(frame, size, slave_address);
 }
 
 void JkRS485Sniffer::send_command_switch_or_number_to_slave_uint16(std::uint8_t slave_address, std::uint8_t third_element_of_frame, std::uint16_t register_address, std::uint16_t value) {
@@ -337,19 +391,7 @@ void JkRS485Sniffer::send_command_switch_or_number_to_slave_uint16(std::uint8_t 
 
 
   ESP_LOGD(TAG, "MESSAGE REQUEST TO SEND switch or number >>: %s",jk_hex_dump(frame, size).c_str());
-//  // Enviar el array de bytes por UART
-  std::vector<uint8_t> data_to_send(frame, frame + size / sizeof(frame[0]));
-
-  if (talk_pin_needed_) { this->talk_pin_->digital_write(1); }
-  delayMicroseconds(50); //50us
-  this->write_array(data_to_send);
-  this->flush();
-  if (talk_pin_needed_) { this->talk_pin_->digital_write(0); } 
-  delayMicroseconds(50); //50us
-   
-  const uint32_t now=millis();
-  this->rs485_network_node[slave_address].last_request_sent=now;  
-  this->last_jk_rs485_network_activity_=now;   
+  this->enqueue_write_(frame, size, slave_address);
 }
 
 void JkRS485Sniffer::send_command_switch_or_number_to_slave_int32(std::uint8_t slave_address, std::uint8_t third_element_of_frame, std::uint16_t register_address, std::int32_t value) {
@@ -377,19 +419,7 @@ void JkRS485Sniffer::send_command_switch_or_number_to_slave_int32(std::uint8_t s
 
 
   ESP_LOGD(TAG, "MESSAGE REQUEST TO SEND switch or number >>: %s",jk_hex_dump(frame, size).c_str());
-//  // Enviar el array de bytes por UART
-  std::vector<uint8_t> data_to_send(frame, frame + size / sizeof(frame[0]));
-
-  if (talk_pin_needed_) { this->talk_pin_->digital_write(1); }
-  delayMicroseconds(50); //50us
-  this->write_array(data_to_send);
-  this->flush();
-  if (talk_pin_needed_) { this->talk_pin_->digital_write(0); } 
-  delayMicroseconds(50); //50us
-   
-  const uint32_t now=millis();
-  this->rs485_network_node[slave_address].last_request_sent=now;  
-  this->last_jk_rs485_network_activity_=now;   
+  this->enqueue_write_(frame, size, slave_address);
 }
 
 
@@ -420,28 +450,25 @@ void JkRS485Sniffer::send_request_to_slave(uint8_t address, uint8_t frame_type){
     frame[10] = ((computed_checksum & 0x00FF)>>0);
 
     ESP_LOGV(TAG, "MESSAGE REQUEST TO SEND>>: %s",jk_hex_dump(frame, 11).c_str());
-    // Enviar el array de bytes por UART
-    std::vector<uint8_t> data_to_send(frame, frame + sizeof(frame) / sizeof(frame[0]));
+    // ESP acting as master: count the polls of an available node that got no frame since its
+    // previous poll. Only polls count: a write is answered by a short frame, which does not
+    // update last_message_received, and the scan targets nodes already unavailable.
+    if (this->act_as_master && address <= 15 && this->rs485_network_node[address].available) {
+      auto &node = this->rs485_network_node[address];
+      if (node.last_poll_sent != 0 && (int32_t) (node.last_message_received - node.last_poll_sent) < 0) {
+        node.missed_requests++;
+        if (node.missed_requests >= MAX_MISSED_REQUESTS) {
+          ESP_LOGW(TAG, "No answer from address 0x%02X to %u consecutive requests, set as unavailable", address,
+                   (unsigned) node.missed_requests);
+          node.missed_requests = 0;
+          this->set_node_availability(address, 0);
+        }
+      }
+      node.last_poll_sent = millis();
+    }
 
-    if (talk_pin_needed_) { this->talk_pin_->digital_write(1); }
-    delayMicroseconds(50); //50us
-    this->write_array(data_to_send);
-    this->flush();
-    if (talk_pin_needed_) { this->talk_pin_->digital_write(0); } 
-    delayMicroseconds(50); //50us
-
-
-    const uint32_t now=millis();
-    this->rs485_network_node[address].last_request_sent=now;  
-    this->last_jk_rs485_network_activity_=now;     
-//    this->last_jk_rs485_network_activity_=now;
-//    if (this->act_as_master==true){
-//      this->last_message_received_acting_as_master=now;
-//    }  
-
+    this->send_frame_(frame, sizeof(frame), address);
 }
-
-
 
 
 bool JkRS485Sniffer::decide_next_frame_type(uint8_t node, uint32_t now) {
@@ -600,6 +627,17 @@ void JkRS485Sniffer::loop() {
     //NO RX DATA
     if ((now-this->last_jk_rs485_network_activity_)>MIN_SILENCE_NEEDED_BEFORE_SPEAKING_MILLISECONDS){
       //CAN TX REQUEST IF NEEDED
+
+      // Pending writes go before any poll, one frame per silence. When the ESP is the master
+      // they also wait for the answer window of its own last request, like the polls do.
+      if (!this->act_as_master ||
+          now-last_message_received_acting_as_master>SILENCE_BEFORE_REUSING_NETWORK_ACTING_AS_MASTER) {
+        if (this->send_next_write_()) {
+          this->last_message_received_acting_as_master=now;
+          return;
+        }
+      }
+
       if (now-last_master_activity>SILENCE_BEFORE_ACTING_AS_MASTER){
         if (this->act_as_master==false){
           //NO MASTER HAS BEEN DETECTED IN THE NETWORK --> ESP WILL ACT AS MASTER
@@ -611,8 +649,6 @@ void JkRS485Sniffer::loop() {
       
       if (this->act_as_master) {
         if (now-last_message_received_acting_as_master>SILENCE_BEFORE_REUSING_NETWORK_ACTING_AS_MASTER){
-          // Is an special message to send in the queue?
-          // if so, do it and return. TO DO!!!
           this->last_message_received_acting_as_master=now;      
           
           bool scan_sent=false;
@@ -649,18 +685,19 @@ void JkRS485Sniffer::loop() {
 
       } else {
         //SPEAK WHEN A MASTER IS IN THE NETWORK
-        for (uint8_t cont=0;cont<16;cont++){
-          if (this->rs485_network_node[cont].available==true){
-            //repeat device info request
-            if (now-rs485_network_node[cont].last_device_info_request_received_OK>TIME_BETWEEN_DEVICE_INFO_REQUESTS_MILLISECONDS){
-
-              send_request_to_slave(cont,03);
-
-
-
-              break;
-            }
-
+        // The real master never asks for the device info frame, so request it from each slave
+        // that has never sent it, then once an hour. The master itself (0x00) does not answer
+        // this request, and the search rotates so that a silent slave cannot block the others.
+        for (uint8_t i = 0; i < 15; i++) {
+          const uint8_t cont = 1 + (this->device_info_index_ + i) % 15;
+          const auto &node = this->rs485_network_node[cont];
+          if (!node.available || now - node.last_request_sent < TIME_BETWEEN_CONSECUTIVE_REQUEST_SENDINGS_TO_SAME_SLAVE)
+            continue;
+          if (node.last_device_info_request_received_OK == 0 ||
+              now - node.last_device_info_request_received_OK > TIME_BETWEEN_DEVICE_INFO_REQUESTS_MILLISECONDS) {
+            this->send_request_to_slave(cont, 3);
+            this->device_info_index_ = cont;
+            break;
           }
         }
 
@@ -669,14 +706,6 @@ void JkRS485Sniffer::loop() {
           if (now-this->rs485_network_node[cont].last_message_received>NO_MESSAGE_RECEIVED_TIME_SET_AS_UNAVAILABLE_MILLISECONDS){
             this->set_node_availability(cont,0);
           }
-
-          //periodically test !!!!!!
-          if (this->rs485_network_node[cont].available && cont>0){
-            if (this->rs485_network_node[cont].counter_device_info_received==0){
-              this->rs485_network_node[cont].last_device_info_request_received_OK=0;
-            }                
-          }
-          
         }
       
       }
@@ -692,7 +721,7 @@ void JkRS485Sniffer::loop() {
 
 std::string JkRS485Sniffer::nodes_available_to_string() {
     std::string bufferHex;
-    bufferHex.reserve(17); // Reservar espacio para 16 caracteres + 1 para el carácter nulo
+    bufferHex.reserve(17);
     uint8_t number_of_nodes_available=0;
     for (uint8_t cont = 0; cont < 16; cont++) {
         // Volcar el contenido del buffer en el string en formato hexadecimal
@@ -704,7 +733,6 @@ std::string JkRS485Sniffer::nodes_available_to_string() {
         }
     }
     
-    bufferHex.push_back('\0'); // Agregar el carácter nulo al final de la cadena
     this->nodes_available_number=number_of_nodes_available;
     return bufferHex;
 }
@@ -805,7 +833,7 @@ uint8_t JkRS485Sniffer::manage_rx_buffer_(void) {
     if (this->rx_buffer_.size() < short_size) {
       return false;
     }
-    if (preamble_found) {
+    if (preamble_found && preamble_index < short_size) {
       return false;
     }
 
@@ -822,8 +850,8 @@ uint8_t JkRS485Sniffer::manage_rx_buffer_(void) {
 
     address = raw[0];
     ESP_LOGD(TAG, "Answer received for MASTER (type: SHORT REQUEST for address %02X, %d bytes)", address,
-             short_size - 1);
-    erase_prefix(short_size - 1);
+             short_size);
+    erase_prefix(short_size);
     result = RX_PARSED_SHORT;
     return true;
   };
@@ -922,6 +950,7 @@ uint8_t JkRS485Sniffer::manage_rx_buffer_(void) {
     // Found via code review, 2026-08-18.
     if (address <= 15) {
       this->rs485_network_node[address].last_message_received = now;
+      this->rs485_network_node[address].missed_requests = 0;
     }
     if (address == 0) {
       last_master_activity = now;

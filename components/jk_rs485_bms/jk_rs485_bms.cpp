@@ -1,3 +1,4 @@
+#include <cmath>
 #include <string>
 #include "jk_rs485_bms.h"
 
@@ -263,48 +264,47 @@ void JkRS485Bms::trigger_bms2sniffer_switch16_event(std::uint16_t register_addre
         return;
     }
 
-    uint16_t value_to_send=0;
-
-    if (
-      (this->heating_switch_ != nullptr) && (this->heating_switch_->is_ready()) &&
-      (this->disable_temperature_sensors_switch_ != nullptr) && (this->disable_temperature_sensors_switch_->is_ready()) &&
-      (this->gps_heartbeat_switch_ != nullptr) && (this->gps_heartbeat_switch_->is_ready()) &&
-      (this->port_selection_switch_ != nullptr) && (this->port_selection_switch_->is_ready()) &&
-      (this->display_always_on_switch_ != nullptr) && (this->display_always_on_switch_->is_ready()) &&
-      (this->special_charger_switch_ != nullptr) && (this->special_charger_switch_->is_ready()) &&
-      (this->smart_sleep_on_switch_ != nullptr) && (this->smart_sleep_on_switch_->is_ready()) &&
-      (this->disable_pcl_module_switch_ != nullptr) && (this->disable_pcl_module_switch_->is_ready()) &&
-      (this->timed_stored_data_switch_ != nullptr) && (this->timed_stored_data_switch_->is_ready()) &&
-      (this->charging_float_mode_switch_ != nullptr) && (this->charging_float_mode_switch_->is_ready())
-    ) {
-      value_to_send = this->charging_float_mode_switch_->state;
-      value_to_send = (value_to_send << 1) | this->timed_stored_data_switch_->state;
-      value_to_send = (value_to_send << 1) | this->disable_pcl_module_switch_->state;
-      value_to_send = (value_to_send << 1) | this->smart_sleep_on_switch_->state;
-      value_to_send = (value_to_send << 1) | this->special_charger_switch_->state;
-      value_to_send = (value_to_send << 1) | this->display_always_on_switch_->state;
-      value_to_send = (value_to_send << 1) | this->port_selection_switch_->state;
-      value_to_send = (value_to_send << 1) | this->gps_heartbeat_switch_->state;
-      value_to_send = (value_to_send << 1) | this->disable_temperature_sensors_switch_->state;
-      value_to_send = (value_to_send << 1) | this->heating_switch_->state;
-
-      // Log final
-      //char binary_str[65]; // 64 bits + 1 for null terminator
-      //uint64_to_binary_str(value_to_send, binary_str, sizeof(binary_str));
-
-      ESP_LOGD(TAG, "BMS address %02X switch_register_address [16bit] %02X", this->address_, register_address);
-      this->parent_->handle_bms2sniffer_switch_or_number_uint16_event(this->address_, third_element_of_frame, register_address, value_to_send);
-    } else {
-      ESP_LOGD(TAG, "BMS address %02X switch_register_address [16bit] %02X (NOT READY ALL SWITCHES)", this->address_, register_address);
+    // The 10 switches share one register, which is rewritten as a whole. Start from its
+    // value as last read from the BMS and only change the bits of the declared switches:
+    // rebuilding it from the local states would send "off" for the other functions
+    // whenever the settings frame has not been decoded yet.
+    if (!this->settings_ok_) {
+      ESP_LOGW(TAG, "BMS address %02X: switch not written, settings frame not received yet", this->address_);
+      return;
     }
 
+    // Bit order of register 0x1114
+    JkRS485BmsSwitch *const switches[10] = {
+        this->heating_switch_,                      // bit 0
+        this->disable_temperature_sensors_switch_,  // bit 1
+        this->gps_heartbeat_switch_,                // bit 2
+        this->port_selection_switch_,               // bit 3
+        this->display_always_on_switch_,            // bit 4
+        this->special_charger_switch_,              // bit 5
+        this->smart_sleep_on_switch_,               // bit 6
+        this->disable_pcl_module_switch_,           // bit 7
+        this->timed_stored_data_switch_,            // bit 8
+        this->charging_float_mode_switch_,          // bit 9
+    };
 
+    uint16_t value_to_send = this->switches_register_raw_;
+    for (uint8_t bit = 0; bit < 10; bit++) {
+      if (switches[bit] == nullptr)
+        continue;
+      if (switches[bit]->state) {
+        value_to_send |= (uint16_t) (1U << bit);
+      } else {
+        value_to_send &= (uint16_t) ~(1U << bit);
+      }
+    }
+    // A second switch toggled before the next settings frame builds on this value
+    this->switches_register_raw_ = value_to_send;
 
-
-
+    ESP_LOGD(TAG, "BMS address %02X switch_register_address [16bit] %02X value 0x%04X", this->address_, register_address,
+             value_to_send);
+    this->parent_->handle_bms2sniffer_switch_or_number_uint16_event(this->address_, third_element_of_frame,
+                                                                    register_address, value_to_send);
 }
-
-
 
 void JkRS485Bms::trigger_bms2sniffer_number16_event(std::uint16_t register_address,std::uint8_t third_element_of_frame){
     ESP_LOGD(TAG, "Entering trigger_bms2sniffer_number16_event");
@@ -315,36 +315,25 @@ void JkRS485Bms::trigger_bms2sniffer_number16_event(std::uint16_t register_addre
         return;
     }
 
-    uint16_t value_to_send=0;
-
-    if (
-      (this->cell_request_charge_voltage_time_number_ != nullptr) && (this->cell_request_charge_voltage_time_number_->is_ready()) &&
-      (this->cell_request_float_voltage_time_number_ != nullptr) && (this->cell_request_float_voltage_time_number_->is_ready())
-    ) {
-
-      uint8_t high = static_cast<uint8_t>(this->cell_request_charge_voltage_time_number_->state*10);
-      uint8_t low = static_cast<uint8_t>(this->cell_request_float_voltage_time_number_->state*10);
-
-      value_to_send = (static_cast<uint16_t>(high) << 8) | low;      
-      
-      // Log final
-      //char binary_str[65]; // 64 bits + 1 for null terminator
-      //uint64_to_binary_str(value_to_send, binary_str, sizeof(binary_str));
-
-      //ESP_LOGD(TAG, "BMS address %02X switch_register_address [16bit] %02X", this->address_, register_address);
-      this->parent_->handle_bms2sniffer_switch_or_number_uint16_event(this->address_, third_element_of_frame, register_address, value_to_send);
-    } else {
-      ESP_LOGD(TAG, "BMS address %02X switch_register_address [16bit] %02X (NOT READY ALL SWITCHES)", this->address_, register_address);
+    // Both times share one register, rewritten as a whole from the local states: they are
+    // only valid once the device info frame has been decoded (NAN while offline).
+    if (!this->device_info_ok_ || this->cell_request_charge_voltage_time_number_ == nullptr ||
+        this->cell_request_float_voltage_time_number_ == nullptr ||
+        std::isnan(this->cell_request_charge_voltage_time_number_->state) ||
+        std::isnan(this->cell_request_float_voltage_time_number_->state)) {
+      ESP_LOGW(TAG, "BMS address %02X: time not written, device info frame not received yet", this->address_);
+      return;
     }
 
+    // High byte = charge time, low byte = float time (0.1 h). Order checked on a real
+    // JK-PB on 2026-08-18: 0x0A19 was read back as 1.0 h / 2.5 h.
+    const uint8_t high = static_cast<uint8_t>(std::lround(this->cell_request_charge_voltage_time_number_->state * 10));
+    const uint8_t low = static_cast<uint8_t>(std::lround(this->cell_request_float_voltage_time_number_->state * 10));
+    const uint16_t value_to_send = (static_cast<uint16_t>(high) << 8) | low;
 
-
-
-
+    this->parent_->handle_bms2sniffer_switch_or_number_uint16_event(this->address_, third_element_of_frame,
+                                                                    register_address, value_to_send);
 }
-
-
-
 
 void JkRS485Bms::on_jk_rs485_sniffer_data(const uint8_t &origin_address, const uint8_t &frame_type,
                                           const std::vector<uint8_t> &data,
@@ -506,6 +495,9 @@ void JkRS485Bms::decode_jk02_cell_info_(const std::vector<uint8_t> &data) {
 
   if (cells_from_settings>0){
     cells=cells_from_settings;
+  }
+  if (cells > 32) {
+    cells = 32;  // size of cells_[]
   }
 
 
@@ -1159,7 +1151,7 @@ void JkRS485Bms::decode_jk02_settings_(const std::vector<uint8_t> &data) {
 
   // 134 [128] 4   0xDC 0x05 0x00 0x00    SCP DELAY (us)
   // ESP_LOGI(TAG, "  SCP DELAY: %f us", (float) jk_get_32bit(134) * 0.001f);
-  temp_param_value=uint32_to_float(&data[134])*0.001f;   
+  temp_param_value=uint32_to_float(&data[134]);  // us, not scaled   
   this->publish_state_(this->short_circuit_protection_delay_number_, temp_param_value); ///(float) jk_get_32bit(134) * 0.001f);
 
   // 138 [132]  4   0xE4 0x0C 0x00 0x00    Start balance voltage
@@ -1236,6 +1228,8 @@ void JkRS485Bms::decode_jk02_settings_(const std::vector<uint8_t> &data) {
   //    bit7: disable_pcl_module_switch_ENABLED      128
   //ESP_LOGI(TAG, "  Before binary 0 -------------------------------------------------------------------------------------------"); 
   bool value_tmp;
+
+  this->switches_register_raw_ = (uint16_t) data[282] | ((uint16_t) data[283] << 8);
 
   value_tmp=this->check_bit_of_byte_(data[282], 0); 
   ESP_LOGV(TAG, "[0x%02X]* heating_switch_                      is bit 0 of 0x%02X is %02X address %p",this->address_,data[282],value_tmp,(void *) this->heating_switch_);    
@@ -1428,6 +1422,7 @@ void JkRS485Bms::decode_device_info_(const std::vector<uint8_t> &data) {
   this->publish_state_(this->cell_request_charge_voltage_time_number_, (float) data[266]*0.1f);
   this->publish_state_(this->cell_request_float_voltage_time_number_, (float) data[267]*0.1f);
 
+  this->device_info_ok_ = true;
   this->trigger_bms2sniffer_event("WORKING ! #####",03);  
 }
 
@@ -1437,7 +1432,10 @@ void JkRS485Bms::track_status_online_() {
   }
 
   const uint32_t now = millis();
-  if ((now - this->last_response_ms_) > OFFLINE_TIMEOUT_MS && !this->offline_published_) {
+  // Follows the configured update_interval, but never below OFFLINE_TIMEOUT_MIN_MS: with
+  // many BMSs on the bus each one is only polled every few seconds.
+  const uint32_t offline_timeout = std::max(MAX_NO_RESPONSE_COUNT * this->get_update_interval(), OFFLINE_TIMEOUT_MIN_MS);
+  if ((now - this->last_response_ms_) > offline_timeout && !this->offline_published_) {
     ESP_LOGI(TAG, "===== [BMS 0x%02X] ONLINE -> OFFLINE =====", this->address_);
     this->publish_device_unavailable_();
     this->offline_published_ = true;
@@ -1459,45 +1457,45 @@ void JkRS485Bms::reset_status_online_tracker_() {
 void JkRS485Bms::publish_device_unavailable_() {
 
 
-    this->publish_state_(status_online_binary_sensor_, false);
-    this->publish_state_(status_balancing_binary_sensor_, false);
-    this->publish_state_(status_precharging_binary_sensor_, false);  
-    this->publish_state_(status_charging_binary_sensor_, false);
-    this->publish_state_(status_discharging_binary_sensor_, false);
-    this->publish_state_(status_heating_binary_sensor_, false);
+    this->invalidate_state_(status_balancing_binary_sensor_);
+    this->invalidate_state_(status_precharging_binary_sensor_);  
+    this->invalidate_state_(status_charging_binary_sensor_);
+    this->invalidate_state_(status_discharging_binary_sensor_);
+    this->invalidate_state_(status_heating_binary_sensor_);
 
-    this->publish_state_(alarm_wireres_binary_sensor_, false);
-    this->publish_state_(alarm_mosotp_binary_sensor_, false);
-    this->publish_state_(alarm_cellquantity_binary_sensor_, false);
-    this->publish_state_(alarm_cursensorerr_binary_sensor_, false);
-    this->publish_state_(alarm_cellovp_binary_sensor_, false);
-    this->publish_state_(alarm_batovp_binary_sensor_, false);
-    this->publish_state_(alarm_chocp_binary_sensor_, false);
-    this->publish_state_(alarm_chscp_binary_sensor_, false);
-    this->publish_state_(alarm_chotp_binary_sensor_, false);
-    this->publish_state_(alarm_chutp_binary_sensor_, false);
-    this->publish_state_(alarm_cpuauxcommuerr_binary_sensor_, false);
-    this->publish_state_(alarm_celluvp_binary_sensor_, false);
-    this->publish_state_(alarm_batuvp_binary_sensor_, false);
-    this->publish_state_(alarm_dchocp_binary_sensor_, false);
-    this->publish_state_(alarm_dchscp_binary_sensor_, false);
-    this->publish_state_(alarm_dchotp_binary_sensor_, false);
-    this->publish_state_(alarm_chargemos_binary_sensor_, false);
-    this->publish_state_(alarm_dischargemos_binary_sensor_, false);
-    this->publish_state_(alarm_gpsdisconneted_binary_sensor_, false);
-    this->publish_state_(alarm_modifypwdintime_binary_sensor_, false);
-    this->publish_state_(alarm_dischargeonfailed_binary_sensor_, false);
-    this->publish_state_(alarm_batteryovertemp_binary_sensor_, false);
-    this->publish_state_(alarm_temperaturesensoranomaly_binary_sensor_, false);
-    this->publish_state_(alarm_plcmoduleanomaly_binary_sensor_, false);
-    this->publish_state_(alarm_mostempsensorabsent_binary_sensor_, false);
-    this->publish_state_(alarm_battempsensor1absent_binary_sensor_, false);
-    this->publish_state_(alarm_battempsensor2absent_binary_sensor_, false);
-    this->publish_state_(alarm_battempsensor3absent_binary_sensor_, false);
-    this->publish_state_(alarm_battempsensor4absent_binary_sensor_, false);
-    this->publish_state_(alarm_battempsensor5absent_binary_sensor_, false); 
+    this->invalidate_state_(alarm_wireres_binary_sensor_);
+    this->invalidate_state_(alarm_mosotp_binary_sensor_);
+    this->invalidate_state_(alarm_cellquantity_binary_sensor_);
+    this->invalidate_state_(alarm_cursensorerr_binary_sensor_);
+    this->invalidate_state_(alarm_cellovp_binary_sensor_);
+    this->invalidate_state_(alarm_batovp_binary_sensor_);
+    this->invalidate_state_(alarm_chocp_binary_sensor_);
+    this->invalidate_state_(alarm_chscp_binary_sensor_);
+    this->invalidate_state_(alarm_chotp_binary_sensor_);
+    this->invalidate_state_(alarm_chutp_binary_sensor_);
+    this->invalidate_state_(alarm_cpuauxcommuerr_binary_sensor_);
+    this->invalidate_state_(alarm_celluvp_binary_sensor_);
+    this->invalidate_state_(alarm_batuvp_binary_sensor_);
+    this->invalidate_state_(alarm_dchocp_binary_sensor_);
+    this->invalidate_state_(alarm_dchscp_binary_sensor_);
+    this->invalidate_state_(alarm_dchotp_binary_sensor_);
+    this->invalidate_state_(alarm_chargemos_binary_sensor_);
+    this->invalidate_state_(alarm_dischargemos_binary_sensor_);
+    this->invalidate_state_(alarm_gpsdisconneted_binary_sensor_);
+    this->invalidate_state_(alarm_modifypwdintime_binary_sensor_);
+    this->invalidate_state_(alarm_dischargeonfailed_binary_sensor_);
+    this->invalidate_state_(alarm_batteryovertemp_binary_sensor_);
+    this->invalidate_state_(alarm_temperaturesensoranomaly_binary_sensor_);
+    this->invalidate_state_(alarm_plcmoduleanomaly_binary_sensor_);
+    this->invalidate_state_(alarm_mostempsensorabsent_binary_sensor_);
+    this->invalidate_state_(alarm_battempsensor1absent_binary_sensor_);
+    this->invalidate_state_(alarm_battempsensor2absent_binary_sensor_);
+    this->invalidate_state_(alarm_battempsensor3absent_binary_sensor_);
+    this->invalidate_state_(alarm_battempsensor4absent_binary_sensor_);
+    this->invalidate_state_(alarm_battempsensor5absent_binary_sensor_); 
 
   this->settings_ok_ = false;
+  this->device_info_ok_ = false;
   this->cellinfo_ok_ = false;
   this->voltage_ok_ = false;
   this->soc_ok_ = false;
@@ -1610,6 +1608,7 @@ void JkRS485Bms::publish_device_unavailable_() {
 
   for (auto &cell : this->cells_) {
     this->publish_state_(cell.cell_voltage_sensor_, NAN);
+    this->publish_state_(cell.cell_resistance_sensor_, NAN);
   }
 
 
@@ -1623,6 +1622,15 @@ void JkRS485Bms::publish_state_(binary_sensor::BinarySensor *binary_sensor, cons
     return;
 
   binary_sensor->publish_state(state);
+}
+
+// Clears the state: has_state() becomes false and Home Assistant shows "unknown".
+// Publishing false would report "no alarm" for a BMS nobody is hearing from.
+void JkRS485Bms::invalidate_state_(binary_sensor::BinarySensor *binary_sensor) {
+  if (binary_sensor == nullptr)
+    return;
+
+  binary_sensor->invalidate_state();
 }
 
 //void JkRS485Bms::publish_state_(sensor::Sensor *sensor, float value) {

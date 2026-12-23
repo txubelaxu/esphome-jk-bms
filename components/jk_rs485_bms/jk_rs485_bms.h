@@ -706,6 +706,7 @@ class JkRS485Bms : public PollingComponent, public jk_rs485_sniffer::JkRS485Snif
   uint8_t no_response_count_{0};
   uint32_t last_response_ms_{0};
   bool offline_published_{false};
+  bool online_{false};  // last reported state, for the log
   bool settings_ok_{false};
   bool cellinfo_ok_{false};
   bool voltage_ok_{false};

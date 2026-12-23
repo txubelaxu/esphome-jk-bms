@@ -55,8 +55,8 @@ static void check(const char *what, bool ok) { printf("%s  %s\n", ok ? "PASS" : 
 
 struct Unit {
   JkRS485Bms dev{};
-  binary_sensor::BinarySensor online, alarm;
-  sensor::Sensor cell, res;
+  binary_sensor::BinarySensor online, alarm, cellovp, dchocp, dchmos;
+  sensor::Sensor cell, res, mask, soh, soc, active;
   JkRS485BmsNumber cells, bulk, scp, precharge, rcv, rfv;
   JkRS485BmsSwitch charging, heating, display;
 };
@@ -79,11 +79,16 @@ int main(int argc, char **argv) {
     put32(b.settings, 134, 1500); put32(b.settings, 274, 5);
     b.settings[282] = 0x50; b.settings[283] = 0x02;  // display on + smart sleep + float mode
     for (int c = 0; c < 16; c++) { b.cells[6 + 2 * c] = 0x1C; b.cells[7 + 2 * c] = 0x0D; b.cells[80 + 2 * c] = 75; }
+    put32(b.cells, 150, 53696); b.cells[173] = 50; b.cells[190] = 100;  // 53.696 V, SOC 50 %, SOH 100 %
     b.info[266] = 10; b.info[267] = 25;
     auto &x = u[i]; auto &d = x.dev;
     d.set_sniffer_parent(&hub); d.set_address(i + 1); hub.register_device(&d);
     d.set_status_online_binary_sensor(&x.online); d.set_alarm_wireres_binary_sensor(&x.alarm);
     d.set_cell_voltage_sensor(0, &x.cell); d.set_cell_resistance_sensor(0, &x.res);
+    d.set_alarm_cellovp_binary_sensor(&x.cellovp); d.set_alarm_dchocp_binary_sensor(&x.dchocp);
+    d.set_alarm_dischargemos_binary_sensor(&x.dchmos); d.set_errors_bitmask_sensor(&x.mask);
+    d.set_battery_soh_valuation_sensor(&x.soh); d.set_battery_total_alarms_active_sensor(&x.active);
+    d.set_battery_capacity_state_of_charge_sensor(&x.soc);
     wire(x.cells, d, 0x006C, 0x10, 4); x.cells.set_factor(0); d.set_cell_count_settings_number(&x.cells);
     wire(x.bulk, d, 0x0020, 0x10, 4); x.bulk.set_factor(3); d.set_cell_request_charge_voltage_number(&x.bulk);
     wire(x.scp, d, 0x0080, 0x10, 4); x.scp.set_factor(f_scp); d.set_short_circuit_protection_delay_number(&x.scp);
@@ -114,6 +119,27 @@ int main(int argc, char **argv) {
   writes.clear(); run(60000);
   check("both BMS online, cell voltage read", u[0].online.state && u[1].online.state && std::fabs(u[0].cell.state - 3.356f) < 0.001f);
   check("short circuit delay read in us", u[0].scp.state == 1500);
+
+  // Alarms: bytes 166-168 of the 32S frame. 134-136 are resistances of cells 28 and 29.
+  auto &x0 = u[0]; const auto good = bms[1].cells;
+  check("no alarm: all off, SOH 100", !x0.alarm.state && !x0.dchocp.state && x0.active.state == 0 && x0.soh.state == 100);
+  bms[1].cells[166] = 0x11; bms[1].cells[167] = 0x20; bms[1].cells[168] = 0x02; run(12000);
+  check("alarm sensors agree with the bitmask", x0.mask.state == 0x022011 && x0.alarm.state && x0.cellovp.state &&
+        x0.dchocp.state && x0.dchmos.state && x0.active.state == 4 && !u[1].dchocp.state);
+  bms[1].cells = good; bms[1].cells[134] = bms[1].cells[135] = bms[1].cells[136] = 0xFF; run(12000);
+  check("cell resistances raise no alarm", !x0.alarm.state && !x0.dchocp.state && !x0.dchmos.state && x0.active.state == 0);
+  bms[1].cells = good; bms[1].cells[191] = 1; bms[1].cells[192] = 7; run(12000);
+  check("SOH stays 100 while precharging", x0.soh.state == 100);
+  auto rejected = [&](int at, uint32_t v) {
+    bms[1].cells = good; bms[1].cells[173] = 60; put32(bms[1].cells, at, v); run(12000);
+    const bool kept = x0.soc.state == 50; bms[1].cells = good; run(12000); return kept && x0.soc.state == 50;
+  };
+  check("impossible frames ignored: 0 V, 4000 V, 5000 A, 9 V cell",
+        rejected(150, 0) && rejected(150, 4000000) && rejected(158, 5000000) && rejected(6, 9000));
+  bms[1].cells[173] = 101; run(12000); check("impossible SOC ignored", x0.soc.state == 50);
+  bms[1].cells = good; put32(bms[1].cells, 158, (uint32_t) -100000); bms[1].cells[173] = 0; run(12000);
+  check("valid extremes accepted (0 %, -100 A)", x0.soc.state == 0);
+  bms[1].cells = good; run(12000);
 
   writes.clear(); collisions = 0; g_blocked_us = 0;
   u[0].charging.write_state(false); run(4000);

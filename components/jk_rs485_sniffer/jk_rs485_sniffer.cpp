@@ -62,6 +62,11 @@ static const uint16_t NO_MESSAGE_RECEIVED_TIME_SET_AS_UNAVAILABLE_MILLISECONDS =
 static const uint8_t MAX_MISSED_REQUESTS = 3;
 // Writes waiting for a bus silence. A broadcast change takes one entry per BMS.
 static const size_t WRITE_QUEUE_MAX_SIZE = 32;
+// A write is sent again when the BMS still reports another value, up to this many times
+static const uint8_t WRITE_MAX_ATTEMPTS = 3;
+// Frames received sooner than this after a write may still carry the previous value
+static const uint32_t WRITE_SETTLE_TIME_MILLISECONDS = 1000;
+static const uint32_t WRITE_VERIFY_TIMEOUT_MILLISECONDS = 30000;
 
 enum RxParseResult : uint8_t {
   RX_NO_DATA = 0,
@@ -296,9 +301,15 @@ void JkRS485Sniffer::enqueue_write_(const uint8_t *frame, size_t size, uint8_t a
   }
   // A newer value for a register that is still waiting replaces the older one: dragging a
   // slider in Home Assistant would otherwise fill the queue and drop the final value.
+  // The same goes for one already sent: it must not be sent again over the new value.
+  this->unverified_writes_.erase(
+      std::remove_if(this->unverified_writes_.begin(), this->unverified_writes_.end(),
+                     [&](const PendingWrite &write) { return same_register_(write, frame, address); }),
+      this->unverified_writes_.end());
   for (auto &queued : this->write_queue_) {
-    if (queued.address == address && queued.size == size && memcmp(queued.frame, frame, 4) == 0) {
+    if (same_register_(queued, frame, address)) {
       memcpy(queued.frame, frame, size);
+      queued.attempts = 0;
       return;
     }
   }
@@ -316,16 +327,84 @@ void JkRS485Sniffer::enqueue_write_(const uint8_t *frame, size_t size, uint8_t a
 // Sends the oldest pending write. Returns true when a frame was sent.
 bool JkRS485Sniffer::send_next_write_() {
   while (!this->write_queue_.empty()) {
-    const PendingWrite pending = this->write_queue_.front();
+    PendingWrite pending = this->write_queue_.front();
     this->write_queue_.pop_front();
     if (!this->rs485_network_node[pending.address].available) {
       ESP_LOGW(TAG, "Address 0x%02X no longer available, queued write dropped", pending.address);
       continue;
     }
     this->send_frame_(pending.frame, pending.size, pending.address);
+    pending.attempts++;
+    pending.sent = millis();
+    this->unverified_writes_.push_back(pending);
+    // Read the settings back soon instead of waiting for their usual turn. The device info
+    // frame holds the 0x1400 block (charge and float times).
+    auto &node = this->rs485_network_node[pending.address];
+    if (pending.frame[2] >= 0x14) {
+      node.last_device_info_request_received_OK = 0;
+    } else {
+      node.last_device_settings_request_received_OK = 0;
+    }
     return true;
   }
   return false;
+}
+
+bool JkRS485Sniffer::same_register_(const PendingWrite &write, const uint8_t *frame, uint8_t address) {
+  return write.address == address && write.frame[2] == frame[2] && write.frame[3] == frame[3];
+}
+
+// Compares the writes sent to this BMS with the settings it has just reported. The short
+// answer to a write only says that it was received, so it is not taken as a confirmation.
+void JkRS485Sniffer::verify_writes_(uint8_t address, uint8_t frame_type, const std::vector<uint8_t> &data) {
+  const uint32_t now = millis();
+  for (auto it = this->unverified_writes_.begin(); it != this->unverified_writes_.end();) {
+    // Block 0x1000 is reported by frame type 1 and block 0x1400 by type 3, both from byte 6
+    const uint16_t reg = (uint16_t(it->frame[2]) << 8) | it->frame[3];
+    const uint8_t reported_by = reg >= 0x1400 ? 3 : 1;
+    const size_t at = 6 + reg - (reg >= 0x1400 ? 0x1400 : 0x1000);
+    const uint8_t length = it->frame[6];
+    if (it->address != address || reported_by != frame_type || now - it->sent < WRITE_SETTLE_TIME_MILLISECONDS ||
+        at + length > JKPB_RS485_CHECKSUM_INDEX) {
+      ++it;
+      continue;
+    }
+    // Writes are big endian. Settings are reported little endian, but the pair of times of
+    // the device info frame (one byte each) keeps its order.
+    bool same = true;
+    for (uint8_t i = 0; i < length; i++) {
+      same &= data[at + i] == it->frame[7 + (reported_by == 3 ? i : length - 1 - i)];
+    }
+    if (same) {
+      this->writes_verified_++;
+      ESP_LOGI(TAG, "Write to address 0x%02X register 0x%04X verified", address, reg);
+    } else if (it->attempts < WRITE_MAX_ATTEMPTS) {
+      this->writes_retried_++;
+      ESP_LOGW(TAG, "Write to address 0x%02X register 0x%04X not applied, sending it again (%u of %u)", address, reg,
+               (unsigned) it->attempts + 1, (unsigned) WRITE_MAX_ATTEMPTS);
+      this->write_queue_.push_back(*it);
+    } else {
+      this->writes_failed_++;
+      ESP_LOGE(TAG, "Write to address 0x%02X register 0x%04X NOT applied after %u attempts, the BMS keeps its value",
+               address, reg, (unsigned) it->attempts);
+    }
+    it = this->unverified_writes_.erase(it);
+  }
+}
+
+// Gives up on the writes whose settings never came back
+void JkRS485Sniffer::expire_unverified_writes_() {
+  const uint32_t now = millis();
+  for (auto it = this->unverified_writes_.begin(); it != this->unverified_writes_.end();) {
+    if (now - it->sent <= WRITE_VERIFY_TIMEOUT_MILLISECONDS) {
+      ++it;
+      continue;
+    }
+    this->writes_failed_++;
+    ESP_LOGW(TAG, "Write to address 0x%02X register 0x%02X%02X could not be verified, no settings received",
+             it->address, it->frame[2], it->frame[3]);
+    it = this->unverified_writes_.erase(it);
+  }
 }
 
 void JkRS485Sniffer::send_command_switch_or_number_to_slave_uint32(std::uint8_t slave_address, std::uint8_t third_element_of_frame, std::uint16_t register_address, std::uint32_t value) {
@@ -537,7 +616,7 @@ bool JkRS485Sniffer::calculate_next_pooling(void){
 
   if (found==true){
     const uint32_t now=millis();
-    ESP_LOGI(TAG, "POOLING NEXT AVAILABLE... [address:0x%02X] @ %d [%lu,%lu,%lu]",this->pooling_index.node_address,this->pooling_index.frame_type,
+    ESP_LOGD(TAG, "POOLING NEXT AVAILABLE... [address:0x%02X] @ %d [%lu,%lu,%lu]",this->pooling_index.node_address,this->pooling_index.frame_type,
                                                           (unsigned long) (now-this->rs485_network_node[this->pooling_index.node_address].last_device_settings_request_received_OK),
                                                           (unsigned long) (now-this->rs485_network_node[this->pooling_index.node_address].last_cell_info_request_received_OK),
                                                           (unsigned long) (now-this->rs485_network_node[this->pooling_index.node_address].last_device_info_request_received_OK));
@@ -571,6 +650,7 @@ int JkRS485Sniffer::found_next_node_to_discover(void){
 
 void JkRS485Sniffer::loop() {
   uint32_t now = millis();
+  this->expire_unverified_writes_();
 
   const size_t pending = this->available();
   if (pending > 0 || this->rx_pending_) {
@@ -899,6 +979,7 @@ uint8_t JkRS485Sniffer::manage_rx_buffer_(void) {
 
   ESP_LOGD(TAG, "Response from address 0x%02X (type 0x%02X)", address, frame_type);
   ESP_LOGVV(TAG, "  %s", jk_hex_dump(data.data(), data.size()).c_str());
+  this->verify_writes_(address, frame_type, data);
   if (this->devices_.empty()) {
     ESP_LOGW(TAG, "Response from address 0x%02X but no jk_rs485_bms is configured", address);
   }
@@ -916,6 +997,8 @@ void JkRS485Sniffer::dump_config() {
                 (unsigned) this->rx_response_checksum_fail_);
   ESP_LOGCONFIG(TAG, "  RX resyncs: %u, truncated: %u, discarded bytes: %u", (unsigned) this->rx_preamble_drop_,
                 (unsigned) this->rx_truncated_, (unsigned) this->rx_discarded_bytes_);
+  ESP_LOGCONFIG(TAG, "  Writes verified: %u, sent again: %u, failed: %u", (unsigned) this->writes_verified_,
+                (unsigned) this->writes_retried_, (unsigned) this->writes_failed_);
 }
 float JkRS485Sniffer::get_setup_priority() const {
   // After UART bus

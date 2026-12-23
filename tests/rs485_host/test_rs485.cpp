@@ -13,7 +13,7 @@ static uint16_t crc(const uint8_t *d, size_t n) {
   while (n--) { c ^= *d++; for (int i = 0; i < 8; i++) c = (c & 1) ? (c >> 1) ^ 0xA001 : c >> 1; }
   return c;
 }
-struct FakeBms { std::vector<uint8_t> settings, cells, info; bool alive{true}; int polls{0}; };
+struct FakeBms { std::vector<uint8_t> settings, cells, info; bool alive{true}; int polls{0}; int lose{0}; bool mute{false}; };
 static std::map<int, FakeBms> bms;
 static std::deque<std::pair<uint32_t, std::vector<uint8_t>>> in_flight;
 static std::vector<std::vector<uint8_t>> writes;
@@ -43,7 +43,8 @@ void bus_tx(const std::vector<uint8_t> &f) {
     in_flight.push_back({g_now + 120, sealed(f[3] == 0x1E ? b.settings : f[3] == 0x20 ? b.cells : b.info, addr)});
     return;
   }
-  if (reg == 0x1504) { b.info[266] = f[7]; b.info[267] = f[8]; }
+  if (b.lose > 0) { b.lose--; if (b.mute) return; }  // write lost, or answered but not applied
+  else if (reg == 0x1504) { b.info[266] = f[7]; b.info[267] = f[8]; }
   else if (f[6] == 2) { b.settings[6 + reg - 0x1000] = f[8]; b.settings[7 + reg - 0x1000] = f[7]; }
   else put32(b.settings, 6 + reg - 0x1000, uint32_t(f[7]) << 24 | f[8] << 16 | f[9] << 8 | f[10]);
   std::vector<uint8_t> ack(f.begin(), f.begin() + 6);
@@ -126,6 +127,46 @@ int main(int argc, char **argv) {
   bms[1].cells[166] = 0x11; bms[1].cells[167] = 0x20; bms[1].cells[168] = 0x02; run(12000);
   check("alarm sensors agree with the bitmask", x0.mask.state == 0x022011 && x0.alarm.state && x0.cellovp.state &&
         x0.dchocp.state && x0.dchmos.state && x0.active.state == 4 && !u[1].dchocp.state);
+  {
+    // Each alarm on its own: only its sensor turns on, and the text names the same alarm
+    static JkRS485Bms d{}; static binary_sensor::BinarySensor s[24]; static text_sensor::TextSensor text; static JkRS485BmsNumber count;
+    static const char *const names[24] = {"Wire resistance", "MOS OTP", "Cell quantity", "Current sensor error", "Cell OVP", "Battery OVP", "Charge OCP", "Charge SCP", "Charge OTP", "Charge UTP", "CPU aux comm error", "Cell UVP", "Battery UVP", "Discharge OCP", "Discharge SCP", "Discharge OTP", "Charge MOS", "Discharge MOS", "GPS disconneted", "Modify PWD. in time", "Discharge On Failed", "Battery Over Temp Alarm", "Temperature sensor anomaly", "PLCModule anomaly"};
+    d.set_sniffer_parent(&hub); d.set_address(9); d.set_errors_text_sensor(&text);
+    wire(count, d, 0x006C, 0x10, 4); count.set_factor(0); d.set_cell_count_settings_number(&count);
+    d.set_alarm_wireres_binary_sensor(&s[0]);
+    d.set_alarm_mosotp_binary_sensor(&s[1]);
+    d.set_alarm_cellquantity_binary_sensor(&s[2]);
+    d.set_alarm_cursensorerr_binary_sensor(&s[3]);
+    d.set_alarm_cellovp_binary_sensor(&s[4]);
+    d.set_alarm_batovp_binary_sensor(&s[5]);
+    d.set_alarm_chocp_binary_sensor(&s[6]);
+    d.set_alarm_chscp_binary_sensor(&s[7]);
+    d.set_alarm_chotp_binary_sensor(&s[8]);
+    d.set_alarm_chutp_binary_sensor(&s[9]);
+    d.set_alarm_cpuauxcommuerr_binary_sensor(&s[10]);
+    d.set_alarm_celluvp_binary_sensor(&s[11]);
+    d.set_alarm_batuvp_binary_sensor(&s[12]);
+    d.set_alarm_dchocp_binary_sensor(&s[13]);
+    d.set_alarm_dchscp_binary_sensor(&s[14]);
+    d.set_alarm_dchotp_binary_sensor(&s[15]);
+    d.set_alarm_chargemos_binary_sensor(&s[16]);
+    d.set_alarm_dischargemos_binary_sensor(&s[17]);
+    d.set_alarm_gpsdisconneted_binary_sensor(&s[18]);
+    d.set_alarm_modifypwdintime_binary_sensor(&s[19]);
+    d.set_alarm_dischargeonfailed_binary_sensor(&s[20]);
+    d.set_alarm_batteryovertemp_binary_sensor(&s[21]);
+    d.set_alarm_temperaturesensoranomaly_binary_sensor(&s[22]);
+    d.set_alarm_plcmoduleanomaly_binary_sensor(&s[23]);
+    d.on_jk_rs485_sniffer_data(9, 1, sealed(bms[1].settings, 9), "");
+    bool all = true;
+    for (int bit = 0; bit < 24; bit++) {
+      auto f = good; f[166 + bit / 8] = 1 << (bit % 8);
+      d.on_jk_rs485_sniffer_data(9, 2, sealed(f, 9), "");
+      for (int i = 0; i < 24; i++) all &= s[i].state == (i == bit);
+      all &= text.state == names[bit];
+    }
+    check("the 24 alarms, one by one, match their text", all);
+  }
   bms[1].cells = good; bms[1].cells[134] = bms[1].cells[135] = bms[1].cells[136] = 0xFF; run(12000);
   check("cell resistances raise no alarm", !x0.alarm.state && !x0.dchocp.state && !x0.dchmos.state && x0.active.state == 0);
   bms[1].cells = good; bms[1].cells[191] = 1; bms[1].cells[192] = 7; run(12000);
@@ -159,6 +200,28 @@ int main(int argc, char **argv) {
 
   run(20000); writes.clear(); u[0].rcv.call(0.9f); run(2000);
   check("charge time 0.9 h written as 9, float time kept", writes.size() == 1 && writes[0][7] == 9 && writes[0][8] == 25);
+
+  // Write verification: the BMS must report the value, its short answer is not enough
+  auto value = [&](int b, int at) { return bms[b].settings[at] | bms[b].settings[at + 1] << 8; };
+  run(30000); writes.clear(); bms[1].lose = 1; bms[1].mute = true; u[0].bulk.call(3.38f); run(15000);
+  check("lost write sent again and applied", writes.size() == 2 && value(1, 38) == 3380 && std::fabs(u[0].bulk.state - 3.38f) < 0.001f);
+  writes.clear(); bms[1].lose = 1; bms[1].mute = false; u[0].bulk.call(3.39f); run(15000);
+  check("answered but not applied: sent again", writes.size() == 2 && value(1, 38) == 3390);
+  writes.clear(); bms[1].lose = 99; u[0].bulk.call(3.41f); run(60000);
+  check("rejected write: 3 attempts, then the entity shows the real value", writes.size() == 3 && std::fabs(u[0].bulk.state - 3.39f) < 0.001f);
+  bms[1].lose = 0; writes.clear(); u[0].bulk.call(3.42f); run(15000); put32(bms[1].settings, 38, 3370); run(60000);
+  check("change made later from the JK app is respected", writes.size() == 1 && value(1, 38) == 3370);
+  writes.clear(); bms[1].lose = 1; u[0].bulk.call(3.43f); run(600); u[0].bulk.call(3.44f); run(30000);
+  check("a newer value is not overwritten by a retry", value(1, 38) == 3440 && writes.size() == 2);
+  writes.clear(); bms[1].lose = 1; u[0].rcv.call(1.2f); run(15000);
+  check("lost charge time sent again", writes.size() == 2 && bms[1].info[266] == 12 && bms[1].info[267] == 25);
+  writes.clear(); bms[1].lose = 1; u[0].heating.write_state(false); run(15000);
+  check("lost 16-bit switch sent again, other bits kept", writes.size() == 2 && value(1, 282) == 0x0250);
+  writes.clear(); bms[1].lose = 1; u[0].charging.write_state(true); run(15000);
+  check("lost charging switch sent again to that BMS only", writes.size() == 2 && writes[1][0] == 1 && value(1, 118) == 1);
+  writes.clear(); bms[1].lose = 99; bms[1].mute = true; u[0].bulk.call(3.36f); run(600); bms[1].alive = false; run(60000);
+  bms[1].lose = 0; bms[1].alive = true; run(60000);
+  check("no old write reaches a BMS that comes back", writes.size() <= 1 && value(1, 38) == 3440);
 
   hub.set_broadcast_changes_to_all_bms(true);
   for (int i = 0; i < 40; i++) { u[i % 2].bulk.call(3.40f + i * 0.001f); run(35); }

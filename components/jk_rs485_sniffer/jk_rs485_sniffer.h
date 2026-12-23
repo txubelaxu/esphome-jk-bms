@@ -142,8 +142,18 @@ class JkRS485Sniffer : public uart::UARTDevice, public output::TalkPin, public C
     uint8_t frame[13];
     uint8_t size;
     uint8_t address;
+    uint8_t attempts;  // times sent so far
+    uint32_t sent;     // when it was last sent
   };
   std::deque<PendingWrite> write_queue_;
+  // Writes already sent, until the BMS reports the new value in its own settings
+  std::vector<PendingWrite> unverified_writes_;
+  uint32_t writes_verified_{0};
+  uint32_t writes_retried_{0};
+  uint32_t writes_failed_{0};
+  static bool same_register_(const PendingWrite &write, const uint8_t *frame, uint8_t address);
+  void verify_writes_(uint8_t address, uint8_t frame_type, const std::vector<uint8_t> &data);
+  void expire_unverified_writes_();
   void send_frame_(const uint8_t *frame, size_t size, uint8_t address);
   void enqueue_write_(const uint8_t *frame, size_t size, uint8_t address);
   bool send_next_write_();

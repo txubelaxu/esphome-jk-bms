@@ -1,0 +1,107 @@
+// How the ESP shares the bus time when it acts as master: refresh rate of the cells, requests
+// to empty addresses, time to find the BMSs and delay of the writes.
+#include <map>
+#include "jk_rs485_sniffer/jk_rs485_sniffer.h"
+using namespace esphome;
+using namespace esphome::jk_rs485_sniffer;
+using Bytes = std::vector<uint8_t>;
+
+uint32_t g_now = 1000, g_blocked_us = 0;
+std::deque<uint8_t> g_rx;
+static std::deque<std::pair<uint32_t, Bytes>> in_flight;
+struct FakeBms { bool answers{true}, answers_info{true}; uint8_t reg[4]{}; };
+static std::map<int, FakeBms> bms;
+static int polls, empty_polls, collisions;
+static uint32_t write_sent;
+
+static Bytes with_crc(Bytes b) {
+  uint16_t c = 0xFFFF;
+  for (auto x : b) { c ^= x; for (int i = 0; i < 8; i++) c = (c & 1) ? (c >> 1) ^ 0xA001 : c >> 1; }
+  b.push_back(c); b.push_back(c >> 8); return b;
+}
+void bus_tx(const Bytes &f) {
+  if (!in_flight.empty()) collisions++;
+  const int a = f[0];
+  const bool poll = f[2] == 0x16, there = bms.count(a) && bms[a].answers;
+  if (!poll) {
+    write_sent = g_now;
+    if (!there) return;
+    for (int i = 0; i < 4; i++) bms[a].reg[i] = f[10 - i];
+    in_flight.push_back({g_now + 60, with_crc(Bytes(f.begin(), f.begin() + 6))});
+    return;
+  }
+  polls++; empty_polls += !bms.count(a);
+  const int type = f[3] == 0x1E ? 1 : f[3] == 0x20 ? 2 : 3;
+  if (!there || (type == 3 && !bms[a].answers_info)) return;
+  Bytes r(300, 0); r[0] = 0x55; r[1] = 0xAA; r[2] = 0xEB; r[3] = 0x90; r[4] = type;
+  if (type == 1) { r[270] = a; for (int i = 0; i < 4; i++) r[38 + i] = bms[a].reg[i]; }
+  uint8_t s = 0; for (int i = 0; i < 299; i++) s += r[i];
+  r[299] = s;
+  const Bytes ack = with_crc({uint8_t(a), 0x10, 0x16, f[3], 0, 1}); r.insert(r.end(), ack.begin(), ack.end());
+  for (int i = 0; i < 4; i++) in_flight.push_back({g_now + 60 + 8 * i, Bytes(r.begin() + 77 * i, r.begin() + 77 * (i + 1))});
+}
+// Like jk_rs485_bms: the cells are only accepted once the settings are known
+struct Dev : JkRS485SnifferDevice {
+  JkRS485Sniffer *hub; int address; bool settings{false}; std::vector<uint32_t> cells;
+  uint8_t get_address() const override { return address; }
+  void on_jk_rs485_sniffer_data(const uint8_t &origin, const uint8_t &type, const Bytes &, const std::string &) override {
+    if (origin != address || (type == 2 && !settings)) return;
+    if (type == 1) settings = true;
+    if (type == 2) cells.push_back(g_now);
+    hub->handle_bms2sniffer_event(address, "", type);
+  }
+  uint32_t longest_gap(uint32_t from) const {
+    uint32_t last = from, gap = 0;
+    for (auto t : cells) if (t >= from) { gap = std::max(gap, t - last); last = t; }
+    return std::max(gap, g_now - last);
+  }
+};
+struct Bench {
+  JkRS485Sniffer hub{}; std::deque<Dev> dev;
+  explicit Bench(int n) {
+    g_now = 1000; g_rx.clear(); in_flight.clear(); bms.clear(); collisions = 0;
+    hub.set_talk_pin_needed(false); hub.setup();
+    for (int i = 1; i <= n; i++) { bms[i]; dev.emplace_back(); dev.back().hub = &hub; dev.back().address = i; hub.register_device(&dev.back()); }
+  }
+  void run(uint32_t ms) {
+    for (const uint32_t end = g_now + ms; g_now < end; g_now += 8) {
+      while (!in_flight.empty() && in_flight.front().first <= g_now) {
+        for (auto b : in_flight.front().second) g_rx.push_back(b);
+        in_flight.pop_front();
+      }
+      hub.loop();
+    }
+  }
+  uint32_t longest_gap(uint32_t from) const { uint32_t gap = 0; for (auto &d : dev) gap = std::max(gap, d.longest_gap(from)); return gap; }
+};
+static int failures = 0;
+static void check(const char *what, bool ok) { printf("%s  %s\n", ok ? "PASS" : "FAIL", what); failures += !ok; }
+
+int main() {
+  { Bench b(2); b.run(10000);
+    check("2 BMS: cells of both read within 10 s of the start", !b.dev[0].cells.empty() && !b.dev[1].cells.empty());
+    b.run(50000); polls = empty_polls = 0; const uint32_t from = g_now; b.run(1200000);
+    printf("      (cells every %.1f s, longest gap %.1f s, %d%% of the requests to empty addresses)\n",
+           1200.0 / (b.dev[0].cells.size() - std::count_if(b.dev[0].cells.begin(), b.dev[0].cells.end(), [&](uint32_t t) { return t < from; })),
+           b.longest_gap(from) / 1000.0, 100 * empty_polls / polls);
+    check("2 BMS: cells never older than 9 s", b.longest_gap(from) < 9000);
+    check("2 BMS: less than a third of the requests to empty addresses", empty_polls * 3 < polls);
+    uint32_t total = 0, worst = 0;
+    for (int i = 0; i < 100; i++) {
+      b.run(10000 + 137 * i % 3000); write_sent = 0; const uint32_t asked = g_now;
+      b.hub.handle_bms2sniffer_switch_or_number_uint32_event(1, 0x10, 0x20, i); b.run(1500);
+      const uint32_t delay = write_sent ? write_sent - asked : 9999; total += delay; worst = std::max(worst, delay);
+    }
+    printf("      (writes sent after %u ms on average, %u at most)\n", total / 100, worst);
+    check("writes sent soon", total / 100 < 150 && worst < 700);
+    bms[2].answers = false; b.run(60000); b.dev[1].settings = false; bms[2].answers = true; const uint32_t back = g_now; b.run(15000);
+    check("a BMS that comes back is read again within 15 s", b.dev[1].cells.back() > back);
+    bms[7]; b.run(90000); check("a BMS without configuration is found too", b.hub.is_node_available(7));
+    check("2 BMS: no collisions", collisions == 0); }
+  { Bench b(15); b.run(120000); const uint32_t from = g_now; b.run(1200000);
+    printf("      (15 BMS: longest gap %.1f s)\n", b.longest_gap(from) / 1000.0);
+    check("15 BMS: cells of all of them always read (offline limit 60 s)", b.longest_gap(from) < 40000); }
+  { Bench b(2); bms[1].answers_info = false; b.run(60000); const uint32_t from = g_now; b.run(300000);
+    check("a BMS that never sends the device info is read anyway", b.longest_gap(from) < 15000); }
+  return failures;
+}

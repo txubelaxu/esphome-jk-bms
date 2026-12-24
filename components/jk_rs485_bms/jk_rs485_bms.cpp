@@ -527,9 +527,11 @@ void JkRS485Bms::decode_jk02_cell_info_(const std::vector<uint8_t> &data) {
       cell_count_real++;
       if (cell_voltage < cell_voltage_min) {
         cell_voltage_min = cell_voltage;
+        cell_voltage_min_cell_number = i;
       }
       if (cell_voltage > cell_voltage_max) {
         cell_voltage_max = cell_voltage;
+        cell_voltage_max_cell_number = i;
       }
 
       if (cell_resistance < cell_resistance_min) {
@@ -570,6 +572,10 @@ void JkRS485Bms::decode_jk02_cell_info_(const std::vector<uint8_t> &data) {
   if (cell_count_real > 0) {
     this->publish_state_(this->cell_voltage_min_sensor_, cell_voltage_min);
     this->publish_state_(this->cell_voltage_max_sensor_, cell_voltage_max);
+    // Bytes 62 and 63 also hold these numbers, but the BMS picks them at another moment:
+    // they often point to a cell that is not the highest or lowest one of this frame.
+    this->publish_state_(this->cell_voltage_min_cell_number_sensor_, (float) cell_voltage_min_cell_number + 1);
+    this->publish_state_(this->cell_voltage_max_cell_number_sensor_, (float) cell_voltage_max_cell_number + 1);
     this->publish_state_(this->cell_resistance_min_sensor_, cell_resistance_min);
     this->publish_state_(this->cell_resistance_max_sensor_, cell_resistance_max);
     this->publish_state_(this->cell_resistance_max_cell_number_sensor_, (float) cell_resistance_max_cell_number+1);
@@ -577,6 +583,8 @@ void JkRS485Bms::decode_jk02_cell_info_(const std::vector<uint8_t> &data) {
   } else {
     this->publish_state_(this->cell_voltage_min_sensor_, NAN);
     this->publish_state_(this->cell_voltage_max_sensor_, NAN);
+    this->publish_state_(this->cell_voltage_min_cell_number_sensor_, NAN);
+    this->publish_state_(this->cell_voltage_max_cell_number_sensor_, NAN);
     this->publish_state_(this->cell_resistance_min_sensor_, NAN);
     this->publish_state_(this->cell_resistance_max_sensor_, NAN);
     this->publish_state_(this->cell_resistance_max_cell_number_sensor_, NAN);
@@ -604,9 +612,7 @@ void JkRS485Bms::decode_jk02_cell_info_(const std::vector<uint8_t> &data) {
   this->publish_state_(this->cell_delta_voltage_sensor_, uint16_to_float(&data[60+offset]) * 0.001f);    // (float) jk_get_16bit(60 + offset) * 0.001f);
 
   // 62    1   0x00                   Cell voltage max cell number      1
-  this->publish_state_(this->cell_voltage_max_cell_number_sensor_, (float) data[62 + offset] + 1);
   // 63    1   0x00                   Cell voltage min cell number      1
-  this->publish_state_(this->cell_voltage_min_cell_number_sensor_, (float) data[63 + offset] + 1);
   // 64    2   0x9D 0x01              Resistance Cell 01    0.001        Ohm
   // 66    2   0x96 0x01              Resistance Cell 02    0.001        Ohm
   // 68    2   0x8C 0x01              Resistance Cell 03    0.001        Ohm
@@ -1468,11 +1474,18 @@ void JkRS485Bms::track_status_online_() {
   }
 
   const uint32_t now = millis();
-  // Follows the configured update_interval, but never below OFFLINE_TIMEOUT_MIN_MS: with
-  // many BMSs on the bus each one is only polled every few seconds.
-  const uint32_t offline_timeout = std::max(MAX_NO_RESPONSE_COUNT * this->get_update_interval(), OFFLINE_TIMEOUT_MIN_MS);
-  if ((now - this->last_response_ms_) > offline_timeout && !this->offline_published_) {
-    ESP_LOGI(TAG, "===== [BMS 0x%02X] ONLINE -> OFFLINE =====", this->address_);
+  // Without the offline_timeout option it follows update_interval, but never below
+  // OFFLINE_TIMEOUT_MIN_MS: with many BMSs each one is only polled every few seconds.
+  const uint32_t offline_timeout =
+      this->offline_timeout_ > 0 ? this->offline_timeout_
+                                 : std::max(MAX_NO_RESPONSE_COUNT * this->get_update_interval(), OFFLINE_TIMEOUT_MIN_MS);
+  // An online BMS must keep sending valid cell info: settings frames alone, or cell info
+  // that is always rejected, would leave old voltages and currents in use.
+  const bool stale = this->online_ ? (now - this->last_cellinfo_ms_) > offline_timeout
+                                   : (now - this->last_response_ms_) > offline_timeout && !this->offline_published_;
+  if (stale) {
+    ESP_LOGW(TAG, "===== [BMS 0x%02X] OFFLINE: no valid data for %u s =====", this->address_,
+             (unsigned) (offline_timeout / 1000));
     this->online_ = false;
     this->publish_device_unavailable_();
     this->offline_published_ = true;

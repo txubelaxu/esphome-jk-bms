@@ -10,6 +10,7 @@ CODEOWNERS = ["@syssi"]
 MULTI_CONF = True
 
 CONF_JK_RS485_BMS_ID = "jk_rs485_bms_id"
+CONF_OFFLINE_TIMEOUT = "offline_timeout"
 CONF_RS485_ADDRESS = "rs485_address"
 
 jk_rs485_bms_ns = cg.esphome_ns.namespace("jk_rs485_bms")
@@ -20,6 +21,12 @@ CONFIG_SCHEMA = (
         {
             cv.GenerateID(): cv.declare_id(JkRS485Bms),
             cv.Required(CONF_RS485_ADDRESS): cv.int_range(min=0x00, max=0x0F),
+            # Time without valid cell info to report the BMS as offline
+            # (default: 10 times update_interval, at least 30 s)
+            cv.Optional(CONF_OFFLINE_TIMEOUT): cv.All(
+                cv.positive_time_period_milliseconds,
+                cv.Range(min=cv.TimePeriod(seconds=10), max=cv.TimePeriod(seconds=120)),
+            ),
         }
     )
     .extend(cv.polling_component_schema("5s"))
@@ -37,6 +44,8 @@ async def to_code(config):
     await cg.register_component(var, config)                              #registro de var y su config
     await jk_rs485_sniffer.register_jk_rs485_bms_device(var, config)      #registro de SNIFFER_DEVICE
     cg.add(var.set_address(config[CONF_RS485_ADDRESS]))                   #JK_RS485_BMS --> address
+    if CONF_OFFLINE_TIMEOUT in config:
+        cg.add(var.set_offline_timeout(config[CONF_OFFLINE_TIMEOUT]))
     hub = await cg.get_variable(config[CONF_JK_RS485_SNIFFER_ID])
     #cg.add(getattr(hub, f"set_bms")(var))
     cg.add(var.set_sniffer_parent(hub))    

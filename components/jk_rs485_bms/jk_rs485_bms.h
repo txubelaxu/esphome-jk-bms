@@ -51,6 +51,7 @@ class JkRS485Bms : public PollingComponent, public jk_rs485_sniffer::JkRS485Snif
 
   virtual ~JkRS485Bms() = default; // Destructor por defecto
 
+  void set_offline_timeout(uint32_t offline_timeout) { this->offline_timeout_ = offline_timeout; }
   void set_sniffer_parent(jk_rs485_sniffer::JkRS485Sniffer *parent);
   
   jk_rs485_sniffer::JkRS485Sniffer* get_sniffer_parent(void); // Nuevo método para obtener el parent
@@ -710,6 +711,7 @@ class JkRS485Bms : public PollingComponent, public jk_rs485_sniffer::JkRS485Snif
 
   uint8_t no_response_count_{0};
   uint32_t last_response_ms_{0};
+  uint32_t offline_timeout_{0};  // ms, 0: from update_interval
   bool offline_published_{false};
   bool online_{false};  // last reported state, for the log
   bool settings_ok_{false};

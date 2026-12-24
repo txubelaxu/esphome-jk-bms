@@ -57,7 +57,7 @@ static void check(const char *what, bool ok) { printf("%s  %s\n", ok ? "PASS" : 
 struct Unit {
   JkRS485Bms dev{};
   binary_sensor::BinarySensor online, alarm, cellovp, dchocp, dchmos;
-  sensor::Sensor cell, res, mask, soh, soc, active, temp;
+  sensor::Sensor cell, res, mask, soh, soc, active, temp, min_nr, max_nr;
   JkRS485BmsNumber cells, bulk, scp, precharge, rcv, rfv;
   JkRS485BmsSwitch charging, heating, display;
 };
@@ -68,6 +68,7 @@ template<typename T> void wire(T &e, JkRS485Bms &d, uint16_t reg, uint8_t hi, ui
 // Counters that older versions of the components do not have
 template<typename H> uint32_t failed(const H &h) { if constexpr (requires { h.get_writes_failed(); }) return h.get_writes_failed(); else return 9999; }
 template<typename H> uint32_t verified(const H &h) { if constexpr (requires { h.get_writes_verified(); }) return h.get_writes_verified(); else return 9999; }
+template<typename D> void offline_timeout(D &d, uint32_t ms) { if constexpr (requires { d.set_offline_timeout(ms); }) d.set_offline_timeout(ms); }
 template<typename H> std::string last_failed(const H &h) { if constexpr (requires { h.get_last_failed_write(); }) return h.get_last_failed_write(); else return ""; }
 
 int main(int argc, char **argv) {
@@ -95,6 +96,7 @@ int main(int argc, char **argv) {
     d.set_alarm_dischargemos_binary_sensor(&x.dchmos); d.set_errors_bitmask_sensor(&x.mask);
     d.set_battery_soh_valuation_sensor(&x.soh); d.set_battery_total_alarms_active_sensor(&x.active);
     d.set_battery_capacity_state_of_charge_sensor(&x.soc); d.set_temperature_sensor(0, &x.temp);
+    d.set_cell_voltage_min_cell_number_sensor(&x.min_nr); d.set_cell_voltage_max_cell_number_sensor(&x.max_nr);
     wire(x.cells, d, 0x006C, 0x10, 4); x.cells.set_factor(0); d.set_cell_count_settings_number(&x.cells);
     wire(x.bulk, d, 0x0020, 0x10, 4); x.bulk.set_factor(3); d.set_cell_request_charge_voltage_number(&x.bulk);
     wire(x.scp, d, 0x0080, 0x10, 4); x.scp.set_factor(f_scp); d.set_short_circuit_protection_delay_number(&x.scp);
@@ -286,5 +288,34 @@ int main(int argc, char **argv) {
   check("BMS comes back online", u[1].online.state && !std::isnan(u[1].cell.state));
   bad_before = failed(hub); writes.clear(); u[1].bulk.call(3.42f); run(15000);
   check("and accepts changes again", value(2, 38) == 3420 && value(1, 38) == 3420 && failed(hub) == bad_before);
+
+  // Cell numbers: bytes 78 and 79 (picked by the BMS at another moment) say 1, the frame says 14 and 12
+  { const auto before = bms[1].cells;
+    bms[1].cells[6 + 2 * 13] += 5; bms[1].cells[6 + 2 * 11] -= 5; run(8000);
+    check("highest and lowest cell numbers belong to the voltages of the frame", u[0].max_nr.state == 14 && u[0].min_nr.state == 12);
+    bms[1].cells = before; run(8000); }
+
+  // A BMS that still sends its settings, but whose cell info is always rejected
+  offline_timeout(u[0].dev, 12000); offline_timeout(u[1].dev, 12000);
+  { const auto before = bms[2].cells; const uint32_t from = g_now;
+    put32(bms[2].cells, 150, 900000); uint32_t gone = 0, flips = 0; bool last = true;  // 900 V
+    while (g_now - from < 90000) {
+      run(500);
+      if (u[1].online.state != last) { last = u[1].online.state; flips++; if (!last && !gone) gone = g_now - from; }
+    }
+    printf("      offline after %.1f s\n", gone / 1000.0);
+    check("cell info always rejected: BMS offline in 12-21 s, its old values are not kept",
+          gone >= 12000 && gone <= 21000 && flips == 1 && std::isnan(u[1].soc.state) && u[0].online.state);
+    bms[2].cells = before; run(40000);
+    check("good cell info again: BMS back online", u[1].online.state && !std::isnan(u[1].soc.state)); }
+  { const uint32_t from = g_now; bms[2].alive = false; uint32_t gone = 0;
+    while (g_now - from < 40000 && !gone) { run(500); if (!u[1].online.state) gone = g_now - from; }
+    printf("      offline after %.1f s\n", gone / 1000.0);
+    check("offline_timeout 12 s: silent BMS offline in 21 s at most", gone > 0 && gone <= 21000);
+    bms[2].alive = true; run(60000);
+    check("and back online", u[1].online.state && u[0].online.state); }
+  { bms[1].lose = 0; const uint32_t from = g_now; bool always = true; bms[2].alive = false; run(7000); bms[2].alive = true;
+    while (g_now - from < 40000) { run(500); always &= u[1].online.state; }
+    check("a 7 s silence does not take the BMS offline", always); }
   return failures;
 }

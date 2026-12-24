@@ -368,7 +368,7 @@ void JkRS485Bms::on_jk_rs485_sniffer_data(const uint8_t &origin_address, const u
         if (this->protocol_version_ == PROTOCOL_VERSION_JK04) {
           // this->decode_jk04_cell_info_(data);
         } else {
-          if (this->cell_count_settings_number_ != nullptr && this->cell_count_settings_number_->state>0){
+          if (this->settings_cell_count_ > 0) {
             this->decode_jk02_cell_info_(data);
           } else {
             ESP_LOGI(TAG, "Frame type 0x%02X received from address 0x%02X. But 0x01 frame type must be processed first", frame_type,origin_address);      
@@ -512,12 +512,9 @@ void JkRS485Bms::decode_jk02_cell_info_(const std::vector<uint8_t> &data) {
   float cell_voltage;
   float cell_resistance;
 
-  uint8_t cells_from_settings = (this->cell_count_settings_number_ != nullptr)
-                                     ? (uint8_t) this->cell_count_settings_number_->state
-                                     : 0;
-
-  if (cells_from_settings>0){
-    cells=cells_from_settings;
+  // Taken from the settings frame, so it works without the optional cell_count_settings number
+  if (this->settings_cell_count_ > 0) {
+    cells = this->settings_cell_count_;
   }
   if (cells > 32) {
     cells = 32;  // size of cells_[]
@@ -971,6 +968,21 @@ void JkRS485Bms::decode_jk02_settings_(const std::vector<uint8_t> &data) {
     ESP_LOGW(TAG, "Settings frame too short (%d bytes, need >= %d) - ignoring", data.size(), min_len);
     return;
   }
+
+  // See decode_jk02_cell_info_(): some damaged frames pass the 8-bit checksum. Here they would
+  // also reach the BMS, because grouped registers are written back from the values read.
+  const uint32_t frame_cells = (uint32_t) data[114] | ((uint32_t) data[115] << 8) | ((uint32_t) data[116] << 16) |
+                               ((uint32_t) data[117] << 24);
+  bool plausible = frame_cells >= 1 && frame_cells <= 32;
+  for (size_t at = 6; at <= 46; at += 4) {  // cell voltage settings, mV
+    plausible &= uint32_to_float(&data[at]) * 0.001f <= MAX_PLAUSIBLE_CELL_VOLTAGE;
+  }
+  if (!plausible) {
+    ESP_LOGW(TAG, "BMS address %02X: impossible settings (%u cells) - frame ignored", this->address_,
+             (unsigned) frame_cells);
+    return;
+  }
+  this->settings_cell_count_ = frame_cells;
 
   ESP_LOGI(TAG, "Decoding settings  frame.... [ADDRESS: %02X] %d bytes received", this->address_, data.size());
   //ESP_LOGVV(TAG, "  %s", jk_hex_dump(&data.front(), 160).c_str());
@@ -1530,6 +1542,25 @@ void JkRS485Bms::publish_device_unavailable_() {
   this->soc_ok_ = false;
   this->last_settings_ms_ = 0;
   this->last_cellinfo_ms_ = 0;
+  this->settings_cell_count_ = 0;
+
+  // These used to keep their last value while the BMS was offline
+  for (auto &temperature : this->temperatures_) {
+    this->publish_state_(temperature.temperature_sensor_, NAN);
+  }
+  this->publish_state_(heating_current_sensor_, NAN);
+  this->publish_state_(emergency_time_countdown_sensor_, NAN);
+  this->publish_state_(battery_total_alarms_count_sensor_, NAN);
+  this->publish_state_(battery_total_alarms_active_sensor_, NAN);
+  this->publish_state_(cell_undervoltage_protection_release_time_sensor_, NAN);
+  this->publish_state_(cell_overvoltage_protection_release_time_sensor_, NAN);
+  this->publish_state_(charging_overcurrent_protection_release_time_sensor_, NAN);
+  this->publish_state_(charging_short_circuit_protection_release_time_sensor_, NAN);
+  this->publish_state_(discharging_overcurrent_protection_release_time_sensor_, NAN);
+  this->publish_state_(discharging_short_circuit_protection_release_time_sensor_, NAN);
+  this->publish_state_(smart_sleep_time_sensor_, NAN);
+  this->publish_state_(cell_soc100_voltage_number_, NAN);
+  this->publish_state_(cell_soc0_voltage_number_, NAN);
 
   this->publish_state_(cell_smart_sleep_voltage_number_, NAN);
   this->publish_state_(cell_undervoltage_protection_number_, NAN);

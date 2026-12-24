@@ -24,6 +24,12 @@ enum ProtocolVersion {
 
 class JkRS485SnifferDevice;
 
+enum class RxResult : uint8_t {
+  RX_WAIT,      // nothing complete in the buffer
+  RX_CONTINUE,  // bytes consumed, there may be more frames
+  RX_RESPONSE,  // a response was decoded
+};
+
 class JkRS485Sniffer : public uart::UARTDevice, public output::TalkPin, public Component {
  public:
   JkRS485Sniffer() = default;
@@ -54,6 +60,7 @@ class JkRS485Sniffer : public uart::UARTDevice, public output::TalkPin, public C
         rs485_network_node[cont].counter_device_settings_received=0;
         rs485_network_node[cont].counter_device_info_received=0;  
         rs485_network_node[cont].last_poll_sent=0;
+        rs485_network_node[cont].last_polled_type=0;
         rs485_network_node[cont].missed_requests=0;
     }    
     last_master_activity=0;
@@ -61,10 +68,6 @@ class JkRS485Sniffer : public uart::UARTDevice, public output::TalkPin, public C
     last_network_scan=0;
 
     act_as_master=false;
-
-    pooling_index.node_address=0x0f;
-    pooling_index.frame_type=2;
-    pooling_index.scan_address=0x01;
 
     nodes_available_number=0;
     nodes_available.reserve(17);
@@ -118,23 +121,26 @@ class JkRS485Sniffer : public uart::UARTDevice, public output::TalkPin, public C
   uint8_t device_info_index_{0};  // real master present: last slave asked for its device info
 
 
-  void printBuffer(uint16_t max_length);
-  uint8_t manage_rx_buffer_(void);
+  RxResult manage_rx_buffer_();
+  bool read_bus_();
   void consume_rx_(size_t count);
   void discard_rx_(size_t count);
   void set_node_availability(uint8_t address,bool value);
-  std::string nodes_available_to_string();
+  std::string nodes_available_to_string() const;
 
   void detected_master_activity_now(void);
   void send_request_to_slave(uint8_t node_address, uint8_t frame_type);
   
-  bool calculate_next_pooling(void);
-  // Shared by all three scan orders in calculate_next_pooling(): decides
-  // whether `node` is due for a request and, if so, sets pooling_index.frame_type
-  // (priority: device info > device settings > cell info). Returns whether
-  // anything was due.
-  bool decide_next_frame_type(uint8_t node, uint32_t now);
-  int found_next_node_to_discover(void);
+  // One request at most each. They return whether it was sent.
+  bool scan_next_(uint32_t now);
+  bool poll_next_(uint32_t now);
+  void follow_real_master_(uint32_t now);
+  uint8_t next_frame_type_(uint8_t node, uint32_t now) const;
+  bool is_configured_(uint8_t address) const;
+  uint8_t poll_address_{1};
+  uint8_t scan_address_{0};
+  uint8_t unconfigured_scan_address_{0};
+  uint32_t last_unconfigured_scan_{0};
 
   // Practical cap on rx_buffer_ growth (see loop()). std::vector::max_size()
   // is the allocator/address-space limit, effectively unbounded in practice,
@@ -146,6 +152,7 @@ class JkRS485Sniffer : public uart::UARTDevice, public output::TalkPin, public C
   static constexpr size_t RX_BUFFER_MAX_SIZE = 4 * 308;
 
   std::vector<uint8_t> rx_buffer_;
+  std::vector<uint8_t> rx_frame_;  // last response received
   uint16_t rx_timeout_{50};
   bool broadcast_changes_to_all_bms_{false};
 
@@ -204,20 +211,13 @@ class JkRS485Sniffer : public uart::UARTDevice, public output::TalkPin, public C
      uint16_t counter_device_settings_received;
      uint16_t counter_device_info_received;      
      uint32_t last_poll_sent;   // last poll (not the writes), ESP acting as master only
+     uint8_t last_polled_type;  // frame type of the last poll
      uint8_t missed_requests;   // consecutive polls without any frame received
   };
   struct struct_rs485_network_node rs485_network_node[16];
   
   std::string nodes_available;
   uint8_t nodes_available_number;
-
-  struct struct_pooling_index {
-     uint8_t node_address;
-     uint8_t frame_type;
-     uint8_t scan_address;
-  };
-
-  struct struct_pooling_index pooling_index;
 };
 
 class JkRS485SnifferDevice {

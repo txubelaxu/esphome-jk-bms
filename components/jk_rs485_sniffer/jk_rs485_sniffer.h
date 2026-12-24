@@ -88,6 +88,12 @@ class JkRS485Sniffer : public uart::UARTDevice, public output::TalkPin, public C
 
   float get_setup_priority() const override;
 
+  // Used while the ESP polls the BMSs. With a real master on the bus, it sets the pace.
+  void set_cell_info_interval(uint32_t ms) { this->cell_info_interval_ = ms; }
+  void set_settings_interval(uint32_t ms) { this->settings_interval_ = ms; }
+  void set_poll_interval(uint32_t ms) { this->poll_interval_ = ms; }
+  void set_bms_poll_gap(uint32_t ms) { this->bms_poll_gap_ = ms; }
+
   void set_rx_timeout(uint16_t rx_timeout) { rx_timeout_ = rx_timeout; }
 
   void handle_bms2sniffer_event(std::uint8_t slave_address, std::string event, std::uint8_t frame_type);
@@ -137,6 +143,11 @@ class JkRS485Sniffer : public uart::UARTDevice, public output::TalkPin, public C
   void follow_real_master_(uint32_t now);
   uint8_t next_frame_type_(uint8_t node, uint32_t now) const;
   bool is_configured_(uint8_t address) const;
+  bool needs_read_back_(uint8_t address, uint8_t frame_type, uint32_t now) const;
+  uint32_t cell_info_interval_{5000};
+  uint32_t settings_interval_{10000};
+  uint32_t poll_interval_{750};
+  uint32_t bms_poll_gap_{2500};
   uint8_t poll_address_{1};
   uint8_t scan_address_{0};
   uint8_t unconfigured_scan_address_{0};

@@ -12,7 +12,7 @@ static std::deque<std::pair<uint32_t, Bytes>> in_flight;
 struct FakeBms { bool answers{true}, answers_info{true}; uint8_t reg[4]{}; };
 static std::map<int, FakeBms> bms;
 static int polls, empty_polls, collisions;
-static uint32_t write_sent;
+static uint32_t write_sent, answer_delay = 60;
 
 static Bytes with_crc(Bytes b) {
   uint16_t c = 0xFFFF;
@@ -27,7 +27,7 @@ void bus_tx(const Bytes &f) {
     write_sent = g_now;
     if (!there) return;
     for (int i = 0; i < 4; i++) bms[a].reg[i] = f[10 - i];
-    in_flight.push_back({g_now + 60, with_crc(Bytes(f.begin(), f.begin() + 6))});
+    in_flight.push_back({g_now + answer_delay, with_crc(Bytes(f.begin(), f.begin() + 6))});
     return;
   }
   polls++; empty_polls += !bms.count(a);
@@ -38,7 +38,7 @@ void bus_tx(const Bytes &f) {
   uint8_t s = 0; for (int i = 0; i < 299; i++) s += r[i];
   r[299] = s;
   const Bytes ack = with_crc({uint8_t(a), 0x10, 0x16, f[3], 0, 1}); r.insert(r.end(), ack.begin(), ack.end());
-  for (int i = 0; i < 4; i++) in_flight.push_back({g_now + 60 + 8 * i, Bytes(r.begin() + 77 * i, r.begin() + 77 * (i + 1))});
+  for (int i = 0; i < 4; i++) in_flight.push_back({g_now + answer_delay + 8 * i, Bytes(r.begin() + 77 * i, r.begin() + 77 * (i + 1))});
 }
 // Like jk_rs485_bms: the cells are only accepted once the settings are known
 struct Dev : JkRS485SnifferDevice {
@@ -74,6 +74,11 @@ struct Bench {
   }
   uint32_t longest_gap(uint32_t from) const { uint32_t gap = 0; for (auto &d : dev) gap = std::max(gap, d.longest_gap(from)); return gap; }
 };
+template<typename H> void fast(H &hub) {
+  if constexpr (requires { hub.set_cell_info_interval(2000); }) {
+    hub.set_cell_info_interval(2000); hub.set_settings_interval(30000); hub.set_poll_interval(450); hub.set_bms_poll_gap(900);
+  }
+}
 static int failures = 0;
 static void check(const char *what, bool ok) { printf("%s  %s\n", ok ? "PASS" : "FAIL", what); failures += !ok; }
 
@@ -103,5 +108,27 @@ int main() {
     check("15 BMS: cells of all of them always read (offline limit 60 s)", b.longest_gap(from) < 40000); }
   { Bench b(2); bms[1].answers_info = false; b.run(60000); const uint32_t from = g_now; b.run(300000);
     check("a BMS that never sends the device info is read anyway", b.longest_gap(from) < 15000); }
+  for (const uint32_t delay : {60, 350}) {  // time the BMS takes to answer
+    answer_delay = delay; Bench b(2); fast(b.hub); b.run(60000); const uint32_t from = g_now; b.run(600000);
+    printf("      (fast, answers in %u ms: longest gap %.1f s)\n", delay, b.longest_gap(from) / 1000.0);
+    check("fast: cells never older than 5 s, no collisions", b.longest_gap(from) < 5000 && collisions == 0);
+    uint32_t slowest = 0;
+    for (int i = 0; i < 100; i++) {
+      b.run(10000 + 371 * i % 9000); const uint32_t asked = g_now, before = b.hub.get_writes_verified();
+      b.hub.handle_bms2sniffer_switch_or_number_uint32_event(1 + i % 2, 0x10, 0x20, 5000 + i);
+      while (b.hub.get_writes_verified() == before && g_now - asked < 40000) b.run(8);
+      slowest = std::max(slowest, g_now - asked);
+    }
+    printf("      (writes verified in %.1f s at most)\n", slowest / 1000.0);
+    check("fast: 100 writes verified within 6 s, none sent again nor failed", slowest < 6000 &&
+          b.hub.get_writes_retried() == 0 && b.hub.get_writes_failed() == 0 && collisions == 0);
+  }
+  answer_delay = 60;
+  { Bench b(15); fast(b.hub); b.run(120000); const uint32_t from = g_now; b.run(600000);
+    printf("      (fast, 15 BMS: longest gap %.1f s)\n", b.longest_gap(from) / 1000.0);
+    check("fast, 15 BMS: cells of all of them always read", b.longest_gap(from) < 30000 && collisions == 0); }
+  { Bench b(2); fast(b.hub); b.run(60000); bms[2].answers = false; b.run(5000);
+    check("fast: 5 s without answers do not make a BMS unavailable", b.hub.is_node_available(2));
+    b.run(15000); check("fast: 20 s do", !b.hub.is_node_available(2)); }
   return failures;
 }

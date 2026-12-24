@@ -45,8 +45,6 @@ static const uint16_t JKPB_RS485_ADDRESS_OF_RS485_ADDRESS = 300;
 static const uint16_t MIN_SILENCE_MILLISECONDS = 150;                           //MIN TIME THAT MEANS THAT THERE IS A SILENCE
 static const uint16_t MIN_SILENCE_NEEDED_BEFORE_SPEAKING_MILLISECONDS = 250;
 
-static const uint32_t TIME_BETWEEN_CELL_INFO_REQUESTS_MILLISECONDS       =  5000;
-static const uint32_t TIME_BETWEEN_DEVICE_SETTINGS_REQUESTS_MILLISECONDS = 10000; //5000
 // Holds the charge and float times, written together: a change made in the JK app must be read
 // before one of them is written from here
 static const uint32_t TIME_BETWEEN_DEVICE_INFO_REQUESTS_MILLISECONDS     = 300000;
@@ -55,8 +53,6 @@ static const uint32_t TIME_BETWEEN_DEVICE_INFO_REQUESTS_REAL_MASTER_MILLISECONDS
 
 static const uint16_t SILENCE_BEFORE_ACTING_AS_MASTER = 2000;
 static const uint16_t SILENCE_BEFORE_REUSING_NETWORK_ACTING_AS_MASTER=400;
-static const uint16_t TIME_BEFORE_NEXT_POOLING_MILLISECONDS=750;
-static const uint16_t TIME_BETWEEN_CONSECUTIVE_REQUEST_SENDINGS_TO_SAME_SLAVE=2500;
 
 
 // Search of BMSs: often for the configured ones that are missing, seldom for the addresses
@@ -65,7 +61,7 @@ static const uint16_t TIME_BETWEEN_NETWORK_SCAN_MILLISECONDS=500;
 static const uint16_t TIME_BETWEEN_UNCONFIGURED_SCAN_MILLISECONDS=5000;
 static const uint16_t NO_MESSAGE_RECEIVED_TIME_SET_AS_UNAVAILABLE_MILLISECONDS = 10000;
 // ESP acting as master: a node is set unavailable after this many consecutive polls
-// without answer. A time limit does not work there: with many BMSs on the bus each one
+// without answer, and never before the time above. A time limit alone does not work there: with many BMSs on the bus each one
 // is only polled every few seconds.
 static const uint8_t MAX_MISSED_REQUESTS = 3;
 // Writes waiting for a bus silence. A broadcast change takes one entry per BMS.
@@ -346,14 +342,6 @@ bool JkRS485Sniffer::send_next_write_() {
     pending.attempts++;
     pending.sent = millis();
     this->unverified_writes_.push_back(pending);
-    // Read the settings back soon instead of waiting for their usual turn. The device info
-    // frame holds the 0x1400 block (charge and float times).
-    auto &node = this->rs485_network_node[pending.address];
-    if (pending.frame[2] >= 0x14) {
-      node.last_device_info_request_received_OK = 0;
-    } else {
-      node.last_device_settings_request_received_OK = 0;
-    }
     return true;
   }
   return false;
@@ -361,6 +349,15 @@ bool JkRS485Sniffer::send_next_write_() {
 
 bool JkRS485Sniffer::same_register_(const PendingWrite &write, const uint8_t *frame, uint8_t address) {
   return write.address == address && write.frame[2] == frame[2] && write.frame[3] == frame[3];
+}
+
+// Whether a write to this BMS waits to be compared with a frame of this type. The frame is asked
+// for once the BMS has had time to apply the write, and again until the write is settled.
+bool JkRS485Sniffer::needs_read_back_(uint8_t address, uint8_t frame_type, uint32_t now) const {
+  return std::any_of(this->unverified_writes_.begin(), this->unverified_writes_.end(), [&](const PendingWrite &write) {
+    return write.address == address && frame_type == (write.frame[2] >= 0x14 ? 3 : 1) &&
+           now - write.sent >= WRITE_SETTLE_TIME_MILLISECONDS;
+  });
 }
 
 // Compares the writes sent to this BMS with the settings it has just reported. The short
@@ -542,7 +539,8 @@ void JkRS485Sniffer::send_request_to_slave(uint8_t address, uint8_t frame_type){
       auto &node = this->rs485_network_node[address];
       if (node.last_poll_sent != 0 && (int32_t) (node.last_message_received - node.last_poll_sent) < 0) {
         node.missed_requests++;
-        if (node.missed_requests >= MAX_MISSED_REQUESTS) {
+        if (node.missed_requests >= MAX_MISSED_REQUESTS &&
+            millis() - node.last_message_received > NO_MESSAGE_RECEIVED_TIME_SET_AS_UNAVAILABLE_MILLISECONDS) {
           ESP_LOGW(TAG, "No answer from address 0x%02X to %u consecutive requests, set as unavailable", address,
                    (unsigned) node.missed_requests);
           node.missed_requests = 0;
@@ -562,7 +560,7 @@ void JkRS485Sniffer::send_request_to_slave(uint8_t address, uint8_t frame_type){
 // or accepted (cells before the settings, for example) would block the others.
 uint8_t JkRS485Sniffer::next_frame_type_(uint8_t node, uint32_t now) const {
   const auto &n = this->rs485_network_node[node];
-  if (!n.available || now - n.last_request_sent <= TIME_BETWEEN_CONSECUTIVE_REQUEST_SENDINGS_TO_SAME_SLAVE)
+  if (!n.available || now - n.last_request_sent <= this->bms_poll_gap_)
     return 0;
   const struct {
     uint8_t type;
@@ -570,14 +568,16 @@ uint8_t JkRS485Sniffer::next_frame_type_(uint8_t node, uint32_t now) const {
     uint32_t interval;
   } frames[] = {
       {3, n.last_device_info_request_received_OK, TIME_BETWEEN_DEVICE_INFO_REQUESTS_MILLISECONDS},
-      {1, n.last_device_settings_request_received_OK, TIME_BETWEEN_DEVICE_SETTINGS_REQUESTS_MILLISECONDS},
-      {2, n.last_cell_info_request_received_OK, TIME_BETWEEN_CELL_INFO_REQUESTS_MILLISECONDS},
+      {1, n.last_device_settings_request_received_OK, this->settings_interval_},
+      {2, n.last_cell_info_request_received_OK, this->cell_info_interval_},
   };
   uint8_t type = 0;
   bool repeated_due = false;
   float most_overdue = 1.0f;
   for (const auto &frame : frames) {
-    const float overdue = frame.last == 0 ? INFINITY : (float) (now - frame.last) / frame.interval;
+    const float overdue = frame.last == 0 || this->needs_read_back_(node, frame.type, now)
+                              ? INFINITY
+                              : (float) (now - frame.last) / frame.interval;
     if (overdue <= 1.0f)
       continue;
     if (frame.type == n.last_polled_type) {
@@ -592,7 +592,7 @@ uint8_t JkRS485Sniffer::next_frame_type_(uint8_t node, uint32_t now) const {
 
 // Polls the next BMS with something due, starting with the last one polled
 bool JkRS485Sniffer::poll_next_(uint32_t now) {
-  if (this->nodes_available_number == 0 || now - this->last_jk_rs485_pooling_trial_ <= TIME_BEFORE_NEXT_POOLING_MILLISECONDS)
+  if (this->nodes_available_number == 0 || now - this->last_jk_rs485_pooling_trial_ <= this->poll_interval_)
     return false;
   for (uint8_t i = 0; i < 15; i++) {
     const uint8_t node = 1 + (this->poll_address_ - 1 + i) % 15;
@@ -651,9 +651,9 @@ void JkRS485Sniffer::follow_real_master_(uint32_t now) {
   for (uint8_t i = 0; i < 15; i++) {
     const uint8_t address = 1 + (this->device_info_index_ + i) % 15;
     const auto &node = this->rs485_network_node[address];
-    if (!node.available || now - node.last_request_sent < TIME_BETWEEN_CONSECUTIVE_REQUEST_SENDINGS_TO_SAME_SLAVE)
+    if (!node.available || now - node.last_request_sent < this->bms_poll_gap_)
       continue;
-    if (node.last_device_info_request_received_OK == 0 ||
+    if (node.last_device_info_request_received_OK == 0 || this->needs_read_back_(address, 3, now) ||
         now - node.last_device_info_request_received_OK > TIME_BETWEEN_DEVICE_INFO_REQUESTS_REAL_MASTER_MILLISECONDS) {
       this->device_info_index_ = address;
       this->send_request_to_slave(address, 3);
@@ -911,6 +911,9 @@ RxResult JkRS485Sniffer::manage_rx_buffer_() {
 void JkRS485Sniffer::dump_config() {
   ESP_LOGCONFIG(TAG, "JkRS485Sniffer:");
   ESP_LOGCONFIG(TAG, "  RX timeout: %d ms", this->rx_timeout_);
+  ESP_LOGCONFIG(TAG, "  Cell info every %u ms, settings every %u ms, polls every %u ms (same BMS: %u ms)",
+                (unsigned) this->cell_info_interval_, (unsigned) this->settings_interval_,
+                (unsigned) this->poll_interval_, (unsigned) this->bms_poll_gap_);
   ESP_LOGCONFIG(TAG, "  RX frames OK: %u, checksum failures: %u", (unsigned) this->rx_frames_ok_,
                 (unsigned) this->rx_response_checksum_fail_);
   ESP_LOGCONFIG(TAG, "  RX resyncs: %u, truncated: %u, discarded bytes: %u", (unsigned) this->rx_preamble_drop_,

@@ -57,7 +57,7 @@ static void check(const char *what, bool ok) { printf("%s  %s\n", ok ? "PASS" : 
 struct Unit {
   JkRS485Bms dev{};
   binary_sensor::BinarySensor online, alarm, cellovp, dchocp, dchmos;
-  sensor::Sensor cell, res, mask, soh, soc, active;
+  sensor::Sensor cell, res, mask, soh, soc, active, temp;
   JkRS485BmsNumber cells, bulk, scp, precharge, rcv, rfv;
   JkRS485BmsSwitch charging, heating, display;
 };
@@ -80,7 +80,7 @@ int main(int argc, char **argv) {
     put32(b.settings, 134, 1500); put32(b.settings, 274, 5);
     b.settings[282] = 0x50; b.settings[283] = 0x02;  // display on + smart sleep + float mode
     for (int c = 0; c < 16; c++) { b.cells[6 + 2 * c] = 0x1C; b.cells[7 + 2 * c] = 0x0D; b.cells[80 + 2 * c] = 75; }
-    put32(b.cells, 150, 53696); b.cells[173] = 50; b.cells[190] = 100;  // 53.696 V, SOC 50 %, SOH 100 %
+    put32(b.cells, 150, 53696); b.cells[173] = 50; b.cells[190] = 100; b.cells[162] = 210;  // 53.696 V, SOC 50 %, SOH 100 %
     b.info[266] = 10; b.info[267] = 25;
     auto &x = u[i]; auto &d = x.dev;
     d.set_sniffer_parent(&hub); d.set_address(i + 1); hub.register_device(&d);
@@ -89,7 +89,7 @@ int main(int argc, char **argv) {
     d.set_alarm_cellovp_binary_sensor(&x.cellovp); d.set_alarm_dchocp_binary_sensor(&x.dchocp);
     d.set_alarm_dischargemos_binary_sensor(&x.dchmos); d.set_errors_bitmask_sensor(&x.mask);
     d.set_battery_soh_valuation_sensor(&x.soh); d.set_battery_total_alarms_active_sensor(&x.active);
-    d.set_battery_capacity_state_of_charge_sensor(&x.soc);
+    d.set_battery_capacity_state_of_charge_sensor(&x.soc); d.set_temperature_sensor(0, &x.temp);
     wire(x.cells, d, 0x006C, 0x10, 4); x.cells.set_factor(0); d.set_cell_count_settings_number(&x.cells);
     wire(x.bulk, d, 0x0020, 0x10, 4); x.bulk.set_factor(3); d.set_cell_request_charge_voltage_number(&x.bulk);
     wire(x.scp, d, 0x0080, 0x10, 4); x.scp.set_factor(f_scp); d.set_short_circuit_protection_delay_number(&x.scp);
@@ -129,10 +129,9 @@ int main(int argc, char **argv) {
         x0.dchocp.state && x0.dchmos.state && x0.active.state == 4 && !u[1].dchocp.state);
   {
     // Each alarm on its own: only its sensor turns on, and the text names the same alarm
-    static JkRS485Bms d{}; static binary_sensor::BinarySensor s[24]; static text_sensor::TextSensor text; static JkRS485BmsNumber count;
+    static JkRS485Bms d{}; static binary_sensor::BinarySensor s[24]; static text_sensor::TextSensor text;  // without the optional cell count number
     static const char *const names[24] = {"Wire resistance", "MOS OTP", "Cell quantity", "Current sensor error", "Cell OVP", "Battery OVP", "Charge OCP", "Charge SCP", "Charge OTP", "Charge UTP", "CPU aux comm error", "Cell UVP", "Battery UVP", "Discharge OCP", "Discharge SCP", "Discharge OTP", "Charge MOS", "Discharge MOS", "GPS disconneted", "Modify PWD. in time", "Discharge On Failed", "Battery Over Temp Alarm", "Temperature sensor anomaly", "PLCModule anomaly"};
     d.set_sniffer_parent(&hub); d.set_address(9); d.set_errors_text_sensor(&text);
-    wire(count, d, 0x006C, 0x10, 4); count.set_factor(0); d.set_cell_count_settings_number(&count);
     d.set_alarm_wireres_binary_sensor(&s[0]);
     d.set_alarm_mosotp_binary_sensor(&s[1]);
     d.set_alarm_cellquantity_binary_sensor(&s[2]);
@@ -201,6 +200,15 @@ int main(int argc, char **argv) {
   run(20000); writes.clear(); u[0].rcv.call(0.9f); run(2000);
   check("charge time 0.9 h written as 9, float time kept", writes.size() == 1 && writes[0][7] == 9 && writes[0][8] == 25);
 
+  // Damaged settings frames that pass the checksum: neither shown nor written back
+  auto damaged = [&](int at, uint32_t v) {
+    const auto saved = bms[1].settings; put32(bms[1].settings, at, v); bms[1].settings[282] ^= 0x80; run(15000);
+    writes.clear(); u[0].heating.write_state(true); run(1500);
+    const bool clean = !writes.empty() && !(writes[0][8] & 0x80);
+    bms[1].settings = saved; run(40000); return clean && u[0].cells.state == 16 && u[0].online.state;
+  };
+  check("impossible settings ignored: 0 and 200 cells, 9 V", damaged(114, 0) && damaged(114, 200) && damaged(38, 9000));
+
   // Write verification: the BMS must report the value, its short answer is not enough
   auto value = [&](int b, int at) { return bms[b].settings[at] | bms[b].settings[at + 1] << 8; };
   run(30000); writes.clear(); bms[1].lose = 1; bms[1].mute = true; u[0].bulk.call(3.38f); run(15000);
@@ -224,18 +232,21 @@ int main(int argc, char **argv) {
   check("no old write reaches a BMS that comes back", writes.size() <= 1 && value(1, 38) == 3440);
 
   hub.set_broadcast_changes_to_all_bms(true);
+  const uint32_t frames_before = g_blocked_us;
   for (int i = 0; i < 40; i++) { u[i % 2].bulk.call(3.40f + i * 0.001f); run(35); }
   run(30000);
   check("no transmission over an answer in flight", collisions == 0);
-  check("writes do not block the loop", g_blocked_us < 100000);
+  check("writes do not block the loop", g_blocked_us - frames_before < 20000);
   check("fast slider changes: the last value reaches both BMS", bms[1].settings[38] == (3439 & 0xFF) && bms[2].settings[38] == (3439 & 0xFF));
 
+  check("temperature read", std::fabs(u[1].temp.state - 21.0f) < 0.01f);
   bms[2].alive = false; bms[2].polls = 0; run(45000);
   check("silent BMS goes offline, the other stays online", !u[1].online.state && u[0].online.state);
   check("silent BMS: alarm unknown, voltage and resistance N/A", !u[1].alarm.has_state() && std::isnan(u[1].cell.state) && std::isnan(u[1].res.state));
   writes.clear(); u[1].bulk.call(3.45f); u[1].rcv.call(1); run(3000);
   bool to2 = false; for (auto &w : writes) to2 |= w[0] == 2;
   check("nothing written to a silent BMS", !to2);
+  check("silent BMS: temperature and active alarms N/A", std::isnan(u[1].temp.state) && std::isnan(u[1].active.state));
   bms[2].alive = true; run(60000);
   check("BMS comes back online", u[1].online.state && !std::isnan(u[1].cell.state));
   return failures;

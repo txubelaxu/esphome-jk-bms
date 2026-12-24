@@ -148,7 +148,7 @@ class JkRS485Sniffer : public uart::UARTDevice, public output::TalkPin, public C
   uint32_t settings_interval_{10000};
   uint32_t poll_interval_{750};
   uint32_t bms_poll_gap_{2500};
-  uint8_t poll_address_{1};
+  uint8_t poll_address_{0};
   uint8_t scan_address_{0};
   uint8_t unconfigured_scan_address_{0};
   uint32_t last_unconfigured_scan_{0};
@@ -178,6 +178,8 @@ class JkRS485Sniffer : public uart::UARTDevice, public output::TalkPin, public C
   std::deque<PendingWrite> write_queue_;
   // Writes already sent, until the BMS reports the new value in its own settings
   std::vector<PendingWrite> unverified_writes_;
+  uint32_t last_write_sent_{0};
+  bool last_sent_was_write_{false};
   uint32_t writes_verified_{0};
   uint32_t writes_retried_{0};
   uint32_t writes_failed_{0};

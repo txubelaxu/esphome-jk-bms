@@ -64,8 +64,9 @@ static const uint16_t NO_MESSAGE_RECEIVED_TIME_SET_AS_UNAVAILABLE_MILLISECONDS =
 // without answer, and never before the time above. A time limit alone does not work there: with many BMSs on the bus each one
 // is only polled every few seconds.
 static const uint8_t MAX_MISSED_REQUESTS = 3;
-// Writes waiting for a bus silence. A broadcast change takes one entry per BMS.
-static const size_t WRITE_QUEUE_MAX_SIZE = 32;
+// Writes waiting for a bus silence. A broadcast change takes one entry per BMS: with 15 BMSs
+// this is enough for 8 settings changed in a row.
+static const size_t WRITE_QUEUE_MAX_SIZE = 128;
 // A write is sent again when the BMS still reports another value, up to this many times
 static const uint8_t WRITE_MAX_ATTEMPTS = 3;
 // Frames received sooner than this after a write may still carry the previous value
@@ -340,7 +341,7 @@ bool JkRS485Sniffer::send_next_write_() {
     }
     this->send_frame_(pending.frame, pending.size, pending.address);
     pending.attempts++;
-    pending.sent = millis();
+    pending.sent = this->last_write_sent_ = millis();
     this->unverified_writes_.push_back(pending);
     return true;
   }
@@ -396,11 +397,14 @@ void JkRS485Sniffer::verify_writes_(uint8_t address, uint8_t frame_type, const s
   }
 }
 
-// Gives up on the writes whose settings never came back
+// Gives up on the writes whose settings never came back. The time counts from the last write
+// sent to any BMS: with many waiting, each BMS is read back less often.
 void JkRS485Sniffer::expire_unverified_writes_() {
+  if (this->unverified_writes_.empty() || !this->write_queue_.empty())
+    return;
   const uint32_t now = millis();
   for (auto it = this->unverified_writes_.begin(); it != this->unverified_writes_.end();) {
-    if (now - it->sent <= WRITE_VERIFY_TIMEOUT_MILLISECONDS) {
+    if (now - this->last_write_sent_ <= WRITE_VERIFY_TIMEOUT_MILLISECONDS) {
       ++it;
       continue;
     }
@@ -560,7 +564,8 @@ void JkRS485Sniffer::send_request_to_slave(uint8_t address, uint8_t frame_type){
 // or accepted (cells before the settings, for example) would block the others.
 uint8_t JkRS485Sniffer::next_frame_type_(uint8_t node, uint32_t now) const {
   const auto &n = this->rs485_network_node[node];
-  if (!n.available || now - n.last_request_sent <= this->bms_poll_gap_)
+  // Only polls count: a BMS just written would miss its turn
+  if (!n.available || (n.last_poll_sent != 0 && now - n.last_poll_sent <= this->bms_poll_gap_))
     return 0;
   const struct {
     uint8_t type;
@@ -590,12 +595,12 @@ uint8_t JkRS485Sniffer::next_frame_type_(uint8_t node, uint32_t now) const {
   return type == 0 && repeated_due ? n.last_polled_type : type;
 }
 
-// Polls the next BMS with something due, starting with the last one polled
+// Polls the next BMS with something due, starting after the last one polled
 bool JkRS485Sniffer::poll_next_(uint32_t now) {
   if (this->nodes_available_number == 0 || now - this->last_jk_rs485_pooling_trial_ <= this->poll_interval_)
     return false;
   for (uint8_t i = 0; i < 15; i++) {
-    const uint8_t node = 1 + (this->poll_address_ - 1 + i) % 15;
+    const uint8_t node = 1 + (this->poll_address_ + i) % 15;
     const uint8_t frame_type = this->next_frame_type_(node, now);
     if (frame_type == 0)
       continue;
@@ -712,8 +717,11 @@ void JkRS485Sniffer::loop() {
       now - this->last_message_received_acting_as_master <= SILENCE_BEFORE_REUSING_NETWORK_ACTING_AS_MASTER)
     return;
 
-  // Writes go before any poll
-  if (this->send_next_write_()) {
+  // Writes go before any poll but, as master, they take turns: a long burst of writes would
+  // leave the BMSs unread until they count as offline.
+  const bool poll_turn = this->act_as_master && this->last_sent_was_write_;
+  this->last_sent_was_write_ = !poll_turn && this->send_next_write_();
+  if (this->last_sent_was_write_) {
     this->last_message_received_acting_as_master = now;
     return;
   }
@@ -728,7 +736,7 @@ void JkRS485Sniffer::loop() {
     ESP_LOGI(TAG, "NO JK MASTER DETECTED IN THE NETWORK. ESP WILL ACT AS MASTER");
   }
 
-  if (this->scan_next_(now) || this->poll_next_(now))
+  if ((poll_turn && this->poll_next_(now)) || this->scan_next_(now) || this->poll_next_(now))
     this->last_message_received_acting_as_master = now;
 }
 

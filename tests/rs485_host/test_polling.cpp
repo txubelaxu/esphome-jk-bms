@@ -9,7 +9,7 @@ using Bytes = std::vector<uint8_t>;
 uint32_t g_now = 1000, g_blocked_us = 0;
 std::deque<uint8_t> g_rx;
 static std::deque<std::pair<uint32_t, Bytes>> in_flight;
-struct FakeBms { bool answers{true}, answers_info{true}; uint8_t reg[4]{}; };
+struct FakeBms { bool answers{true}, answers_info{true}; bool answers_settings{true}; uint8_t reg[256]{}; };
 static std::map<int, FakeBms> bms;
 static int polls, empty_polls, collisions;
 static uint32_t write_sent, answer_delay = 60;
@@ -26,15 +26,15 @@ void bus_tx(const Bytes &f) {
   if (!poll) {
     write_sent = g_now;
     if (!there) return;
-    for (int i = 0; i < 4; i++) bms[a].reg[i] = f[10 - i];
+    for (int i = 0; i < 4; i++) bms[a].reg[f[3] + i] = f[10 - i];
     in_flight.push_back({g_now + answer_delay, with_crc(Bytes(f.begin(), f.begin() + 6))});
     return;
   }
   polls++; empty_polls += !bms.count(a);
   const int type = f[3] == 0x1E ? 1 : f[3] == 0x20 ? 2 : 3;
-  if (!there || (type == 3 && !bms[a].answers_info)) return;
+  if (!there || (type == 3 && !bms[a].answers_info) || (type == 1 && !bms[a].answers_settings)) return;
   Bytes r(300, 0); r[0] = 0x55; r[1] = 0xAA; r[2] = 0xEB; r[3] = 0x90; r[4] = type;
-  if (type == 1) { r[270] = a; for (int i = 0; i < 4; i++) r[38 + i] = bms[a].reg[i]; }
+  if (type == 1) { r[270] = a; for (int i = 0; i < 250; i++) r[6 + i] = bms[a].reg[i]; }
   uint8_t s = 0; for (int i = 0; i < 299; i++) s += r[i];
   r[299] = s;
   const Bytes ack = with_crc({uint8_t(a), 0x10, 0x16, f[3], 0, 1}); r.insert(r.end(), ack.begin(), ack.end());
@@ -42,10 +42,13 @@ void bus_tx(const Bytes &f) {
 }
 // Like jk_rs485_bms: the cells are only accepted once the settings are known
 struct Dev : JkRS485SnifferDevice {
-  JkRS485Sniffer *hub; int address; bool settings{false}; std::vector<uint32_t> cells;
+  JkRS485Sniffer *hub; int address; bool settings{false}; std::vector<uint32_t> cells; uint32_t last_frame{0}, silence{0};
   uint8_t get_address() const override { return address; }
   void on_jk_rs485_sniffer_data(const uint8_t &origin, const uint8_t &type, const Bytes &, const std::string &) override {
-    if (origin != address || (type == 2 && !settings)) return;
+    if (origin != address) return;
+    if (last_frame) silence = std::max(silence, g_now - last_frame);  // jk_rs485_bms goes offline after 30 s
+    last_frame = g_now;
+    if (type == 2 && !settings) return;
     if (type == 1) settings = true;
     if (type == 2) cells.push_back(g_now);
     hub->handle_bms2sniffer_event(address, "", type);
@@ -130,5 +133,27 @@ int main() {
   { Bench b(2); fast(b.hub); b.run(60000); bms[2].answers = false; b.run(5000);
     check("fast: 5 s without answers do not make a BMS unavailable", b.hub.is_node_available(2));
     b.run(15000); check("fast: 20 s do", !b.hub.is_node_available(2)); }
+  for (const bool quick : {false, true}) for (const uint32_t delay : {60, 350}) {
+    answer_delay = delay; Bench b(15); if (quick) fast(b.hub); b.run(120000);
+    b.hub.set_broadcast_changes_to_all_bms(true); bool all = true; uint32_t slowest = 0;
+    for (auto &d : b.dev) d.silence = 0;
+    for (const int changes : {1, 2, 3, 8, 1, 3}) {
+      const uint32_t before = b.hub.get_writes_verified(), asked = g_now;
+      for (int k = 0; k < changes; k++) b.hub.handle_bms2sniffer_switch_or_number_uint32_event(1, 0x10, 0x20 + 4 * k, asked + changes);
+      while (b.hub.get_writes_verified() < before + 15 * changes && g_now - asked < 200000) b.run(8);
+      slowest = std::max(slowest, g_now - asked); all &= b.hub.get_writes_verified() == before + 15 * changes;
+      b.run(7000 + 900 * changes);
+    }
+    uint32_t silence = 0; for (auto &d : b.dev) silence = std::max(silence, d.silence);
+    printf("      (15 BMS, %s, answers in %u ms: 8 settings to all verified in %.0f s, longest silence of a BMS %.1f s)\n",
+           quick ? "fast" : "default", delay, slowest / 1000.0, silence / 1000.0);
+    check("15 BMS: broadcast changes all verified, none failed nor sent again", all && b.hub.get_writes_failed() == 0 &&
+          b.hub.get_writes_retried() == 0 && collisions == 0);
+    check("15 BMS: no BMS goes offline meanwhile (30 s without frames)", silence < 27000);
+  }
+  answer_delay = 60;
+  { Bench b(2); fast(b.hub); b.run(60000); bms[1].answers_settings = false; const uint32_t from = g_now;
+    b.hub.handle_bms2sniffer_switch_or_number_uint32_event(1, 0x10, 0x20, 1); b.run(45000);
+    check("settings that never come: reported as failed, cells of both still read", b.hub.get_writes_failed() == 1 && b.longest_gap(from) < 8000); }
   return failures;
 }

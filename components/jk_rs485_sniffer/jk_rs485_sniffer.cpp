@@ -46,7 +46,11 @@ static const uint16_t MIN_SILENCE_NEEDED_BEFORE_SPEAKING_MILLISECONDS = 250;
 
 static const uint32_t TIME_BETWEEN_CELL_INFO_REQUESTS_MILLISECONDS       =  5000;
 static const uint32_t TIME_BETWEEN_DEVICE_SETTINGS_REQUESTS_MILLISECONDS = 10000; //5000
-static const uint32_t TIME_BETWEEN_DEVICE_INFO_REQUESTS_MILLISECONDS     = 3600000; //3600000
+// Holds the charge and float times, written together: a change made in the JK app must be read
+// before one of them is written from here
+static const uint32_t TIME_BETWEEN_DEVICE_INFO_REQUESTS_MILLISECONDS     = 300000;
+// With a real master on the bus each request may collide with its traffic
+static const uint32_t TIME_BETWEEN_DEVICE_INFO_REQUESTS_REAL_MASTER_MILLISECONDS = 3600000;
 
 static const uint16_t SILENCE_BEFORE_ACTING_AS_MASTER = 2000;
 static const uint16_t SILENCE_BEFORE_REUSING_NETWORK_ACTING_AS_MASTER=400;
@@ -211,6 +215,7 @@ void JkRS485Sniffer::handle_bms2sniffer_switch_or_number_uint32_event(std::uint8
             send_command_switch_or_number_to_slave_uint32(j,third_element_of_frame,register_address,value);
         }
     }
+    this->report_broadcast_misses_(slave_address, third_element_of_frame, register_address);
   }
 
 
@@ -243,6 +248,7 @@ void JkRS485Sniffer::handle_bms2sniffer_switch_or_number_int32_event(std::uint8_
             send_command_switch_or_number_to_slave_int32(j,third_element_of_frame,register_address,value);
         }
     }
+    this->report_broadcast_misses_(slave_address, third_element_of_frame, register_address);
   }
 
 
@@ -251,7 +257,9 @@ void JkRS485Sniffer::handle_bms2sniffer_switch_or_number_int32_event(std::uint8_
 //  return (status == 0);
 }
 
-void JkRS485Sniffer::handle_bms2sniffer_switch_or_number_uint16_event(std::uint8_t slave_address, std::uint8_t third_element_of_frame, std::uint16_t register_address, std::uint16_t value) {
+// value is the whole register for slave_address. The register is shared by several settings, so
+// the other BMSs only take the bits in mask: a copy would also overwrite their other settings.
+void JkRS485Sniffer::handle_bms2sniffer_switch_or_number_uint16_event(std::uint8_t slave_address, std::uint8_t third_element_of_frame, std::uint16_t register_address, std::uint16_t value, std::uint16_t mask) {
 
   // rs485_network_node[] only has 16 slots - see handle_bms2sniffer_event().
   if (slave_address > 15) {
@@ -261,22 +269,50 @@ void JkRS485Sniffer::handle_bms2sniffer_switch_or_number_uint16_event(std::uint8
 
   if (rs485_network_node[slave_address].available) {
     send_command_switch_or_number_to_slave_uint16(slave_address,third_element_of_frame,register_address,value);
-    rs485_network_node[slave_address].last_device_info_request_received_OK=0;
   }
 
-  if (this->broadcast_changes_to_all_bms_==true){
-    for (uint8_t j = 1; j < 16; ++j) {
-        if (rs485_network_node[j].available && slave_address!=j) {
-            send_command_switch_or_number_to_slave_uint16(j,third_element_of_frame,register_address,value);
-            rs485_network_node[j].last_device_info_request_received_OK=0;
-        }
+  if (this->broadcast_changes_to_all_bms_) {
+    for (auto *device : this->devices_) {
+      if (device->get_address() != slave_address && this->is_node_available(device->get_address())) {
+        device->on_broadcast_uint16(third_element_of_frame, register_address, value, mask);
+      }
+    }
+    this->report_broadcast_misses_(slave_address, third_element_of_frame, register_address);
+  }
+}
+
+// A broadcast change does not reach the configured BMSs that are not connected
+void JkRS485Sniffer::report_broadcast_misses_(uint8_t origin, uint8_t third_element_of_frame,
+                                              uint16_t register_address) {
+  for (auto *device : this->devices_) {
+    const uint8_t address = device->get_address();
+    if (address < 16 && address != origin && !this->is_node_available(address)) {
+      this->write_failed(address, third_element_of_frame, register_address, "BMS not connected");
     }
   }
+}
 
+void JkRS485Sniffer::write_failed(uint8_t address, uint8_t third_element_of_frame, uint16_t register_address,
+                                  const char *reason) {
+  char text[80];
+  snprintf(text, sizeof(text), "BMS %u, register 0x%02X%02X: %s", (unsigned) address,
+           (unsigned) third_element_of_frame, (unsigned) (register_address & 0xFF), reason);
+  this->writes_failed_++;
+  this->last_failed_write_ = text;
+  ESP_LOGE(TAG, "Write failed. %s", text);
+}
 
-  
-
-//  return (status == 0);
+bool JkRS485Sniffer::get_pending_uint16(uint8_t address, uint8_t third_element_of_frame, uint16_t register_address,
+                                        uint16_t *value) const {
+  const uint8_t wanted[4] = {address, 0x10, third_element_of_frame, (uint8_t) (register_address & 0xFF)};
+  const auto matches = [&](const PendingWrite &write) {
+    if (!same_register_(write, wanted, address) || write.frame[6] != 2)
+      return false;
+    *value = (uint16_t(write.frame[7]) << 8) | write.frame[8];
+    return true;
+  };
+  return std::any_of(this->write_queue_.begin(), this->write_queue_.end(), matches) ||
+         std::any_of(this->unverified_writes_.begin(), this->unverified_writes_.end(), matches);
 }
 
 void JkRS485Sniffer::send_frame_(const uint8_t *frame, size_t size, uint8_t address) {
@@ -314,7 +350,7 @@ void JkRS485Sniffer::enqueue_write_(const uint8_t *frame, size_t size, uint8_t a
     }
   }
   if (this->write_queue_.size() >= WRITE_QUEUE_MAX_SIZE) {
-    ESP_LOGW(TAG, "Write queue full, write to address 0x%02X dropped", address);
+    this->write_failed(address, frame[2], frame[3], "too many writes waiting");
     return;
   }
   PendingWrite pending{};
@@ -330,7 +366,7 @@ bool JkRS485Sniffer::send_next_write_() {
     PendingWrite pending = this->write_queue_.front();
     this->write_queue_.pop_front();
     if (!this->rs485_network_node[pending.address].available) {
-      ESP_LOGW(TAG, "Address 0x%02X no longer available, queued write dropped", pending.address);
+      this->write_failed(pending.address, pending.frame[2], pending.frame[3], "BMS not connected");
       continue;
     }
     this->send_frame_(pending.frame, pending.size, pending.address);
@@ -384,9 +420,7 @@ void JkRS485Sniffer::verify_writes_(uint8_t address, uint8_t frame_type, const s
                (unsigned) it->attempts + 1, (unsigned) WRITE_MAX_ATTEMPTS);
       this->write_queue_.push_back(*it);
     } else {
-      this->writes_failed_++;
-      ESP_LOGE(TAG, "Write to address 0x%02X register 0x%04X NOT applied after %u attempts, the BMS keeps its value",
-               address, reg, (unsigned) it->attempts);
+      this->write_failed(address, it->frame[2], it->frame[3], "not applied, the BMS keeps its value");
     }
     it = this->unverified_writes_.erase(it);
   }
@@ -400,9 +434,7 @@ void JkRS485Sniffer::expire_unverified_writes_() {
       ++it;
       continue;
     }
-    this->writes_failed_++;
-    ESP_LOGW(TAG, "Write to address 0x%02X register 0x%02X%02X could not be verified, no settings received",
-             it->address, it->frame[2], it->frame[3]);
+    this->write_failed(it->address, it->frame[2], it->frame[3], "not verified, no settings received");
     it = this->unverified_writes_.erase(it);
   }
 }
@@ -756,7 +788,7 @@ void JkRS485Sniffer::loop() {
           if (!node.available || now - node.last_request_sent < TIME_BETWEEN_CONSECUTIVE_REQUEST_SENDINGS_TO_SAME_SLAVE)
             continue;
           if (node.last_device_info_request_received_OK == 0 ||
-              now - node.last_device_info_request_received_OK > TIME_BETWEEN_DEVICE_INFO_REQUESTS_MILLISECONDS) {
+              now - node.last_device_info_request_received_OK > TIME_BETWEEN_DEVICE_INFO_REQUESTS_REAL_MASTER_MILLISECONDS) {
             this->send_request_to_slave(cont, 3);
             this->device_info_index_ = cont;
             break;

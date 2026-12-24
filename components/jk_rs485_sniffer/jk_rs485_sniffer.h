@@ -91,10 +91,22 @@ class JkRS485Sniffer : public uart::UARTDevice, public output::TalkPin, public C
 
   void handle_bms2sniffer_switch_or_number_uint32_event(std::uint8_t slave_address, std::uint8_t third_element_of_frame, std::uint16_t register_address, std::uint32_t value);
   void handle_bms2sniffer_switch_or_number_int32_event(std::uint8_t slave_address, std::uint8_t third_element_of_frame, std::uint16_t register_address, std::int32_t value);
-  void handle_bms2sniffer_switch_or_number_uint16_event(std::uint8_t slave_address, std::uint8_t third_element_of_frame,std::uint16_t register_address, std::uint16_t value);
+  void handle_bms2sniffer_switch_or_number_uint16_event(std::uint8_t slave_address, std::uint8_t third_element_of_frame,std::uint16_t register_address, std::uint16_t value, std::uint16_t mask);
   void send_command_switch_or_number_to_slave_uint32(std::uint8_t slave_address, std::uint8_t third_element_of_frame, std::uint16_t register_address, std::uint32_t value);
   void send_command_switch_or_number_to_slave_int32(std::uint8_t slave_address, std::uint8_t third_element_of_frame, std::uint16_t register_address, std::int32_t value);
   void send_command_switch_or_number_to_slave_uint16(std::uint8_t slave_address, std::uint8_t third_element_of_frame, std::uint16_t register_address, std::uint16_t value);
+
+  bool is_node_available(uint8_t address) const { return address < 16 && this->rs485_network_node[address].available; }
+  // Value of a 16-bit write to this register still waiting or not verified yet
+  bool get_pending_uint16(uint8_t address, uint8_t third_element_of_frame, uint16_t register_address,
+                          uint16_t *value) const;
+  // Counts and logs a write that did not reach the BMS
+  void write_failed(uint8_t address, uint8_t third_element_of_frame, uint16_t register_address, const char *reason);
+
+  uint32_t get_writes_verified() const { return this->writes_verified_; }
+  uint32_t get_writes_retried() const { return this->writes_retried_; }
+  uint32_t get_writes_failed() const { return this->writes_failed_; }
+  const std::string &get_last_failed_write() const { return this->last_failed_write_; }
 
  protected:
   ProtocolVersion protocol_version_{PROTOCOL_VERSION_JK02_32S};
@@ -151,6 +163,8 @@ class JkRS485Sniffer : public uart::UARTDevice, public output::TalkPin, public C
   uint32_t writes_verified_{0};
   uint32_t writes_retried_{0};
   uint32_t writes_failed_{0};
+  std::string last_failed_write_{"None"};
+  void report_broadcast_misses_(uint8_t origin, uint8_t third_element_of_frame, uint16_t register_address);
   static bool same_register_(const PendingWrite &write, const uint8_t *frame, uint8_t address);
   void verify_writes_(uint8_t address, uint8_t frame_type, const std::vector<uint8_t> &data);
   void expire_unverified_writes_();
@@ -210,6 +224,11 @@ class JkRS485SnifferDevice {
  public:
   void set_parent(JkRS485Sniffer *parent) { parent_ = parent; }
   virtual void on_jk_rs485_sniffer_data(const uint8_t &origin_address, const uint8_t &frame_type, const std::vector<uint8_t> &data, const std::string &nodes_available) = 0;
+  virtual uint8_t get_address() const { return 0xFF; }
+  // Change broadcast from another BMS to a register shared by several settings: only the bits
+  // in mask change, the rest keep the values of this BMS.
+  virtual void on_broadcast_uint16(uint8_t third_element_of_frame, uint16_t register_address, uint16_t value,
+                                   uint16_t mask) {}
 
  protected:
   friend JkRS485Sniffer;

@@ -14,6 +14,10 @@ void JkRS485BmsNumber::control(float value) {
       return;
   }
 
+  // The entity keeps its value when the BMS cannot receive the change
+  if (!this->parent_->accepts_write(this->register_address_, this->third_element_of_frame_))
+    return;
+
   this->publish_state(value);
   //this->parent_->write_register(this->register_address_, payload, sizeof(payload))
   if (this->type_==0){
@@ -24,7 +28,7 @@ void JkRS485BmsNumber::control(float value) {
       if (this->data_length_==2){
         //uint16_t
         if (this->register_address_==0x0104){
-          this->parent_->trigger_bms2sniffer_number16_event(this->register_address_,this->third_element_of_frame_); 
+          this->parent_->trigger_bms2sniffer_number16_event(this->register_address_, this->third_element_of_frame_, this, value); 
         }         
       } else {
         if (this->data_length_==4){

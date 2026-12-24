@@ -57,12 +57,16 @@ class JkRS485Bms : public PollingComponent, public jk_rs485_sniffer::JkRS485Snif
   
   void set_address(uint8_t address) { address_ = address; }
 
-  uint8_t get_address() const { return this->address_; }
+  uint8_t get_address() const override { return this->address_; }
 
   void trigger_bms2sniffer_event(std::string event, std::uint8_t frame_type);
 
-  void trigger_bms2sniffer_switch16_event(std::uint16_t register_address,std::uint8_t third_element_of_frame);
-  void trigger_bms2sniffer_number16_event(std::uint16_t register_address,std::uint8_t third_element_of_frame);
+  // False, and the write is reported as failed, while this BMS is not connected
+  bool accepts_write(std::uint16_t register_address, std::uint8_t third_element_of_frame);
+
+  void trigger_bms2sniffer_switch16_event(std::uint16_t register_address, std::uint8_t third_element_of_frame, const JkRS485BmsSwitch *changed, bool state);
+  void trigger_bms2sniffer_number16_event(std::uint16_t register_address, std::uint8_t third_element_of_frame, const JkRS485BmsNumber *changed, float value);
+  void on_broadcast_uint16(uint8_t third_element_of_frame, uint16_t register_address, uint16_t value, uint16_t mask) override;
   
   void trigger_bms2sniffer_switch_or_number_uint32_event(std::uint16_t register_address,std::uint8_t third_element_of_frame, std::uint32_t value);
   void trigger_bms2sniffer_switch_or_number_int32_event(std::uint16_t register_address,std::uint8_t third_element_of_frame, std::int32_t value);
@@ -714,6 +718,9 @@ class JkRS485Bms : public PollingComponent, public jk_rs485_sniffer::JkRS485Snif
   bool soc_ok_{false};
   bool device_info_ok_{false};
   uint16_t switches_register_raw_{0};  // register 0x1114 as last read from the BMS
+  uint16_t times_register_raw_{0};     // register 0x1504 as last read from the BMS
+  bool merge_uint16_(uint8_t third_element_of_frame, uint16_t register_address, uint16_t value, uint16_t mask,
+                     uint16_t *merged);
   uint32_t last_settings_ms_{0};
   uint32_t last_cellinfo_ms_{0};
   static constexpr uint32_t ONLINE_DATA_MAX_AGE_MS = 60000;

@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cmath>
 #include <string>
 #include "jk_rs485_bms.h"
@@ -260,84 +261,82 @@ void JkRS485Bms::trigger_bms2sniffer_switch_or_number_int32_event(std::uint16_t 
     }
 }*/
 
-void JkRS485Bms::trigger_bms2sniffer_switch16_event(std::uint16_t register_address,std::uint8_t third_element_of_frame){
-    ESP_LOGD(TAG, "Entering trigger_bms2sniffer_switch16_event");
-
-    // Verificación de `this`
-    if (this == nullptr) {
-        ESP_LOGE(TAG, "switch THIS (this->) is null");
-        return;
-    }
-
-    // The 10 switches share one register, which is rewritten as a whole. Start from its
-    // value as last read from the BMS and only change the bits of the declared switches:
-    // rebuilding it from the local states would send "off" for the other functions
-    // whenever the settings frame has not been decoded yet.
-    if (!this->settings_ok_) {
-      ESP_LOGW(TAG, "BMS address %02X: switch not written, settings frame not received yet", this->address_);
-      return;
-    }
-
-    // Bit order of register 0x1114
-    JkRS485BmsSwitch *const switches[10] = {
-        this->heating_switch_,                      // bit 0
-        this->disable_temperature_sensors_switch_,  // bit 1
-        this->gps_heartbeat_switch_,                // bit 2
-        this->port_selection_switch_,               // bit 3
-        this->display_always_on_switch_,            // bit 4
-        this->special_charger_switch_,              // bit 5
-        this->smart_sleep_on_switch_,               // bit 6
-        this->disable_pcl_module_switch_,           // bit 7
-        this->timed_stored_data_switch_,            // bit 8
-        this->charging_float_mode_switch_,          // bit 9
-    };
-
-    uint16_t value_to_send = this->switches_register_raw_;
-    for (uint8_t bit = 0; bit < 10; bit++) {
-      if (switches[bit] == nullptr)
-        continue;
-      if (switches[bit]->state) {
-        value_to_send |= (uint16_t) (1U << bit);
-      } else {
-        value_to_send &= (uint16_t) ~(1U << bit);
-      }
-    }
-    // A second switch toggled before the next settings frame builds on this value
-    this->switches_register_raw_ = value_to_send;
-
-    ESP_LOGD(TAG, "BMS address %02X switch_register_address [16bit] %02X value 0x%04X", this->address_, register_address,
-             value_to_send);
-    this->parent_->handle_bms2sniffer_switch_or_number_uint16_event(this->address_, third_element_of_frame,
-                                                                    register_address, value_to_send);
+bool JkRS485Bms::accepts_write(std::uint16_t register_address, std::uint8_t third_element_of_frame) {
+  if (this->parent_ == nullptr)
+    return false;
+  if (this->settings_ok_ && this->parent_->is_node_available(this->address_))
+    return true;
+  this->parent_->write_failed(this->address_, third_element_of_frame, register_address, "BMS not connected");
+  return false;
 }
 
-void JkRS485Bms::trigger_bms2sniffer_number16_event(std::uint16_t register_address,std::uint8_t third_element_of_frame){
-    ESP_LOGD(TAG, "Entering trigger_bms2sniffer_number16_event");
+// Registers 0x1114 (10 switches) and 0x1504 (2 times) are rewritten as a whole. Start from the
+// value of this BMS and change only the bits in mask. A write still on its way counts as its
+// value: the last settings frame may be older than it.
+bool JkRS485Bms::merge_uint16_(uint8_t third_element_of_frame, uint16_t register_address, uint16_t value,
+                               uint16_t mask, uint16_t *merged) {
+  const bool times = third_element_of_frame == 0x15;
+  if (!(times ? this->device_info_ok_ : this->settings_ok_)) {
+    this->parent_->write_failed(this->address_, third_element_of_frame, register_address, "settings not received yet");
+    return false;
+  }
+  uint16_t current = times ? this->times_register_raw_ : this->switches_register_raw_;
+  this->parent_->get_pending_uint16(this->address_, third_element_of_frame, register_address, &current);
+  *merged = (uint16_t) ((current & ~mask) | (value & mask));
+  return true;
+}
 
-    // Verificación de `this`
-    if (this == nullptr) {
-        ESP_LOGE(TAG, "switch THIS (this->) is null");
-        return;
-    }
+void JkRS485Bms::on_broadcast_uint16(uint8_t third_element_of_frame, uint16_t register_address, uint16_t value,
+                                     uint16_t mask) {
+  uint16_t merged;
+  if (this->merge_uint16_(third_element_of_frame, register_address, value, mask, &merged)) {
+    this->parent_->send_command_switch_or_number_to_slave_uint16(this->address_, third_element_of_frame,
+                                                                 register_address, merged);
+  }
+}
 
-    // Both times share one register, rewritten as a whole from the local states: they are
-    // only valid once the device info frame has been decoded (NAN while offline).
-    if (!this->device_info_ok_ || this->cell_request_charge_voltage_time_number_ == nullptr ||
-        this->cell_request_float_voltage_time_number_ == nullptr ||
-        std::isnan(this->cell_request_charge_voltage_time_number_->state) ||
-        std::isnan(this->cell_request_float_voltage_time_number_->state)) {
-      ESP_LOGW(TAG, "BMS address %02X: time not written, device info frame not received yet", this->address_);
-      return;
-    }
+void JkRS485Bms::trigger_bms2sniffer_switch16_event(std::uint16_t register_address, std::uint8_t third_element_of_frame,
+                                                    const JkRS485BmsSwitch *changed, bool state) {
+  // Bit order of register 0x1114
+  const JkRS485BmsSwitch *const switches[10] = {
+      this->heating_switch_,                      // bit 0
+      this->disable_temperature_sensors_switch_,  // bit 1
+      this->gps_heartbeat_switch_,                // bit 2
+      this->port_selection_switch_,               // bit 3
+      this->display_always_on_switch_,            // bit 4
+      this->special_charger_switch_,              // bit 5
+      this->smart_sleep_on_switch_,               // bit 6
+      this->disable_pcl_module_switch_,           // bit 7
+      this->timed_stored_data_switch_,            // bit 8
+      this->charging_float_mode_switch_,          // bit 9
+  };
+  uint16_t mask = 0;
+  for (uint8_t bit = 0; bit < 10; bit++) {
+    if (switches[bit] == changed)
+      mask = (uint16_t) (1U << bit);
+  }
+  uint16_t merged;
+  if (mask == 0 ||
+      !this->merge_uint16_(third_element_of_frame, register_address, state ? mask : 0, mask, &merged))
+    return;
+  this->parent_->handle_bms2sniffer_switch_or_number_uint16_event(this->address_, third_element_of_frame,
+                                                                  register_address, merged, mask);
+}
 
-    // High byte = charge time, low byte = float time (0.1 h). Order checked on a real
-    // JK-PB on 2026-08-18: 0x0A19 was read back as 1.0 h / 2.5 h.
-    const uint8_t high = static_cast<uint8_t>(std::lround(this->cell_request_charge_voltage_time_number_->state * 10));
-    const uint8_t low = static_cast<uint8_t>(std::lround(this->cell_request_float_voltage_time_number_->state * 10));
-    const uint16_t value_to_send = (static_cast<uint16_t>(high) << 8) | low;
-
-    this->parent_->handle_bms2sniffer_switch_or_number_uint16_event(this->address_, third_element_of_frame,
-                                                                    register_address, value_to_send);
+void JkRS485Bms::trigger_bms2sniffer_number16_event(std::uint16_t register_address, std::uint8_t third_element_of_frame,
+                                                    const JkRS485BmsNumber *changed, float value) {
+  // High byte = charge time, low byte = float time (0.1 h). Order checked on a real
+  // JK-PB on 2026-08-18: 0x0A19 was read back as 1.0 h / 2.5 h.
+  const bool charge = changed == this->cell_request_charge_voltage_time_number_;
+  if (std::isnan(value) || (!charge && changed != this->cell_request_float_voltage_time_number_))
+    return;
+  const uint16_t tenths = (uint16_t) std::max(0L, std::min(255L, std::lround(value * 10)));
+  uint16_t merged;
+  const uint16_t mask = charge ? 0xFF00 : 0x00FF;
+  if (!this->merge_uint16_(third_element_of_frame, register_address, charge ? tenths << 8 : tenths, mask, &merged))
+    return;
+  this->parent_->handle_bms2sniffer_switch_or_number_uint16_event(this->address_, third_element_of_frame,
+                                                                  register_address, merged, mask);
 }
 
 void JkRS485Bms::on_jk_rs485_sniffer_data(const uint8_t &origin_address, const uint8_t &frame_type,
@@ -1458,6 +1457,7 @@ void JkRS485Bms::decode_device_info_(const std::vector<uint8_t> &data) {
   this->publish_state_(this->cell_request_charge_voltage_time_number_, (float) data[266]*0.1f);
   this->publish_state_(this->cell_request_float_voltage_time_number_, (float) data[267]*0.1f);
 
+  this->times_register_raw_ = (uint16_t) ((uint16_t) data[266] << 8 | data[267]);
   this->device_info_ok_ = true;
   this->trigger_bms2sniffer_event("WORKING ! #####",03);  
 }

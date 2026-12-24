@@ -65,6 +65,11 @@ template<typename T> void wire(T &e, JkRS485Bms &d, uint16_t reg, uint8_t hi, ui
   e.set_parent(&d); e.set_register_address(reg); e.set_third_element_of_frame(hi); e.set_data_length(len);
 }
 
+// Counters that older versions of the components do not have
+template<typename H> uint32_t failed(const H &h) { if constexpr (requires { h.get_writes_failed(); }) return h.get_writes_failed(); else return 9999; }
+template<typename H> uint32_t verified(const H &h) { if constexpr (requires { h.get_writes_verified(); }) return h.get_writes_verified(); else return 9999; }
+template<typename H> std::string last_failed(const H &h) { if constexpr (requires { h.get_last_failed_write(); }) return h.get_last_failed_write(); else return ""; }
+
 int main(int argc, char **argv) {
   // Scaling factors as declared in number/__init__.py, passed by run.sh
   const float f_scp = atof(argv[1]), f_pre = atof(argv[2]);
@@ -217,6 +222,7 @@ int main(int argc, char **argv) {
   check("answered but not applied: sent again", writes.size() == 2 && value(1, 38) == 3390);
   writes.clear(); bms[1].lose = 99; u[0].bulk.call(3.41f); run(60000);
   check("rejected write: 3 attempts, then the entity shows the real value", writes.size() == 3 && std::fabs(u[0].bulk.state - 3.39f) < 0.001f);
+  check("rejected write reported", last_failed(hub) == "BMS 1, register 0x1020: not applied, the BMS keeps its value");
   bms[1].lose = 0; writes.clear(); u[0].bulk.call(3.42f); run(15000); put32(bms[1].settings, 38, 3370); run(60000);
   check("change made later from the JK app is respected", writes.size() == 1 && value(1, 38) == 3370);
   writes.clear(); bms[1].lose = 1; u[0].bulk.call(3.43f); run(600); u[0].bulk.call(3.44f); run(30000);
@@ -231,7 +237,30 @@ int main(int argc, char **argv) {
   bms[1].lose = 0; bms[1].alive = true; run(60000);
   check("no old write reaches a BMS that comes back", writes.size() <= 1 && value(1, 38) == 3440);
 
+  // Registers shared by several settings, with different settings in each BMS
   hub.set_broadcast_changes_to_all_bms(true);
+  bms[1].settings[282] = 0x50; bms[1].settings[283] = 0x02; bms[2].settings[282] = 0x04; bms[2].settings[283] = 0x05;
+  bms[1].info[266] = 10; bms[1].info[267] = 25; bms[2].info[266] = 7; bms[2].info[267] = 30; run(320000);
+  uint32_t ok_before = verified(hub), bad_before = failed(hub);
+  u[0].heating.write_state(true); run(15000);
+  check("broadcast switch: BMS 2 changes that switch only", value(1, 282) == 0x0251 && value(2, 282) == 0x0505);
+  u[1].display.write_state(true); run(15000);
+  check("the same from BMS 2", value(1, 282) == 0x0251 && value(2, 282) == 0x0515);
+  u[0].heating.write_state(false); run(15000);
+  check("broadcast switch off", value(1, 282) == 0x0250 && value(2, 282) == 0x0514);
+  u[0].rcv.call(0.9f); run(60000);
+  check("broadcast charge time: BMS 2 keeps its float time", bms[1].info[266] == 9 && bms[1].info[267] == 25 && bms[2].info[266] == 9 && bms[2].info[267] == 30);
+  u[1].rfv.call(2.0f); run(60000);
+  check("broadcast float time: both keep their charge time", bms[1].info[266] == 9 && bms[1].info[267] == 20 && bms[2].info[267] == 20);
+  check("those writes counted as verified, none failed", verified(hub) == ok_before + 10 && failed(hub) == bad_before);
+  bool both = true;
+  for (int gap = 0; gap < 3000; gap += 100) {  // an old settings frame may arrive between the two changes
+    const bool on = (gap / 100) % 2 == 0;
+    u[0].heating.write_state(on); run(gap); u[0].display.write_state(!on); run(12000);
+    both &= value(1, 282) == (on ? 0x0241 : 0x0250) && value(2, 282) == (on ? 0x0505 : 0x0514);
+  }
+  check("two switches in a row, any gap: both changes kept", both);
+
   const uint32_t frames_before = g_blocked_us;
   for (int i = 0; i < 40; i++) { u[i % 2].bulk.call(3.40f + i * 0.001f); run(35); }
   run(30000);
@@ -243,11 +272,19 @@ int main(int argc, char **argv) {
   bms[2].alive = false; bms[2].polls = 0; run(45000);
   check("silent BMS goes offline, the other stays online", !u[1].online.state && u[0].online.state);
   check("silent BMS: alarm unknown, voltage and resistance N/A", !u[1].alarm.has_state() && std::isnan(u[1].cell.state) && std::isnan(u[1].res.state));
-  writes.clear(); u[1].bulk.call(3.45f); u[1].rcv.call(1); run(3000);
+  const bool display_before = u[1].display.state; bad_before = failed(hub);
+  writes.clear(); u[1].bulk.call(3.45f); u[1].rcv.call(1); u[1].display.write_state(!display_before); run(3000);
   bool to2 = false; for (auto &w : writes) to2 |= w[0] == 2;
   check("nothing written to a silent BMS", !to2);
+  check("change rejected: the entities keep their state, 3 failures", writes.empty() && std::isnan(u[1].bulk.state) &&
+        u[1].display.state == display_before && failed(hub) == bad_before + 3);
+  u[0].bulk.call(3.41f); u[0].heating.write_state(!u[0].heating.state); run(15000);
+  check("broadcast with BMS 2 silent: BMS 1 written, BMS 2 reported", value(1, 38) == 3410 && failed(hub) == bad_before + 5 &&
+        last_failed(hub) == "BMS 2, register 0x1114: BMS not connected");
   check("silent BMS: temperature and active alarms N/A", std::isnan(u[1].temp.state) && std::isnan(u[1].active.state));
   bms[2].alive = true; run(60000);
   check("BMS comes back online", u[1].online.state && !std::isnan(u[1].cell.state));
+  bad_before = failed(hub); writes.clear(); u[1].bulk.call(3.42f); run(15000);
+  check("and accepts changes again", value(2, 38) == 3420 && value(1, 38) == 3420 && failed(hub) == bad_before);
   return failures;
 }

@@ -59,6 +59,11 @@ static const uint16_t SILENCE_BEFORE_REUSING_NETWORK_ACTING_AS_MASTER=400;
 // that no jk_rs485_bms uses, since each unanswered request keeps the bus busy for nothing
 static const uint16_t TIME_BETWEEN_NETWORK_SCAN_MILLISECONDS=500;
 static const uint16_t TIME_BETWEEN_UNCONFIGURED_SCAN_MILLISECONDS=5000;
+// Once a missing BMS has not answered a few times, or an unused address has been asked once,
+// they are asked less often: the bus time is for the BMSs that do answer.
+static const uint8_t FAST_SCAN_ATTEMPTS = 3;
+static const uint16_t TIME_BETWEEN_SLOW_SCAN_MILLISECONDS = 2000;
+static const uint16_t TIME_BETWEEN_SLOW_UNCONFIGURED_SCAN_MILLISECONDS = 60000;
 static const uint16_t NO_MESSAGE_RECEIVED_TIME_SET_AS_UNAVAILABLE_MILLISECONDS = 10000;
 // ESP acting as master: a node is set unavailable after this many consecutive polls
 // without answer, and never before the time above. A time limit alone does not work there: with many BMSs on the bus each one
@@ -622,9 +627,11 @@ bool JkRS485Sniffer::is_configured_(uint8_t address) const {
 
 // Asks the next address without a known BMS
 bool JkRS485Sniffer::scan_next_(uint32_t now) {
-  if (now - this->last_network_scan <= TIME_BETWEEN_NETWORK_SCAN_MILLISECONDS)
+  const uint32_t since_scan = now - this->last_network_scan;
+  if (since_scan <= TIME_BETWEEN_NETWORK_SCAN_MILLISECONDS)
     return false;
-  const bool any_address = now - this->last_unconfigured_scan_ > TIME_BETWEEN_UNCONFIGURED_SCAN_MILLISECONDS;
+  const uint32_t since_unconfigured = now - this->last_unconfigured_scan_;
+  const bool any_address = since_unconfigured > TIME_BETWEEN_UNCONFIGURED_SCAN_MILLISECONDS;
   for (const bool configured : {false, true}) {
     if (!configured && !any_address)
       continue;
@@ -633,6 +640,12 @@ bool JkRS485Sniffer::scan_next_(uint32_t now) {
       const uint8_t node = 1 + (last + i) % 15;
       if (this->rs485_network_node[node].available || this->is_configured_(node) != configured)
         continue;
+      uint8_t &attempts = this->rs485_network_node[node].scan_attempts;
+      if (configured ? attempts >= FAST_SCAN_ATTEMPTS && since_scan <= TIME_BETWEEN_SLOW_SCAN_MILLISECONDS
+                     : attempts > 0 && since_unconfigured <= TIME_BETWEEN_SLOW_UNCONFIGURED_SCAN_MILLISECONDS)
+        continue;
+      if (attempts < FAST_SCAN_ATTEMPTS)
+        attempts++;
       ESP_LOGD(TAG, "Looking for a BMS at address 0x%02X [%s]", node, this->nodes_available.c_str());
       last = node;
       this->last_network_scan = now;
@@ -763,6 +776,7 @@ void JkRS485Sniffer::set_node_availability(uint8_t address,bool value){
   if (node.available == value)
     return;
   node.available = value;
+  node.scan_attempts = 0;
   this->nodes_available_number += value ? 1 : -1;
   this->nodes_available = this->nodes_available_to_string();
   ESP_LOGI(TAG, "NODES AVAILABLE CHANGED: address 0x%02X (%d->%d) [%s]", address, !value, value,

@@ -699,7 +699,7 @@ sensor:
             id: uptime_human
             state: !lambda |-
               char buf[10];
-              int uptime_sec = round(id(uptime_sensor).raw_state);
+              int uptime_sec = round(id(uptime_sensor).get_raw_state());
               int days = (int)(uptime_sec / 86400);
               int hours = (int)((uptime_sec % 86400) / 3600);
               int minutes = (int)((uptime_sec % 3600) / 60);
@@ -3000,7 +3000,6 @@ light:
     rgb_order: GRB
     pin: 48
     num_leds: 1
-    rmt_channel: 0
     chipset: ws2812
     entity_category: config
     internal: true

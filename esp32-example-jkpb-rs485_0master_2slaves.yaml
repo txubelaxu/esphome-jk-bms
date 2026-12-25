@@ -31,15 +31,13 @@ esp32:
 #  board: d1_mini
 
 external_components:
-# - source: ${external_components_source}
-#   refresh: 0s
   #- source:
   #    type: git
   #    url: https://github.com/esphome/esphome
   #    ref: dev
   #  components: [ json ]
 
-  - source: ./components
+  - source: ${external_components_source}
     refresh: 0s
     components: [ jk_rs485_sniffer , jk_rs485_bms ]
      
@@ -270,7 +268,7 @@ sensor:
             id: uptime_human
             state: !lambda |-
               char buf[10];
-              int uptime_sec = round(id(uptime_sensor).raw_state);
+              int uptime_sec = round(id(uptime_sensor).get_raw_state());
               int days = (int)(uptime_sec / 86400);
               int hours = (int)((uptime_sec % 86400) / 3600);
               int minutes = (int)((uptime_sec % 3600) / 60);

@@ -300,6 +300,7 @@ void JkRS485Sniffer::send_frame_(const uint8_t *frame, size_t size, uint8_t addr
     memcpy(this->sent_request_, frame, size);
 
   this->answered_ = false;
+  this->last_asked_ = address;
   const uint32_t now=millis();
   this->rs485_network_node[address].last_request_sent=now;
   this->last_jk_rs485_network_activity_=now;
@@ -926,7 +927,9 @@ RxResult JkRS485Sniffer::manage_rx_buffer_() {
 
   const uint32_t now = millis();
   this->rx_frames_ok_++;
-  this->answered_ = true;
+  // A late answer of another BMS says nothing about the one asked last
+  if (address == this->last_asked_)
+    this->answered_ = true;
   this->rs485_network_node[address].last_message_received = now;
   this->rs485_network_node[address].missed_requests = 0;
   if (address == 0) {

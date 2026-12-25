@@ -157,6 +157,7 @@ class JkRS485Sniffer : public uart::UARTDevice, public output::TalkPin, public C
   uint32_t bms_poll_gap_{2500};
   uint32_t silence_after_answer_{100};
   bool answered_{false};  // the last request got its whole answer, so nothing else is on its way
+  uint8_t last_asked_{0xFF};
   uint8_t poll_address_{0};
   uint8_t scan_address_{0};
   uint8_t unconfigured_scan_address_{0};

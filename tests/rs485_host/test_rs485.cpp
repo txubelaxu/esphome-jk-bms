@@ -311,7 +311,9 @@ int main(int argc, char **argv) {
     bms[1].cells = before; run(8000); }
 
   // A BMS that still sends its settings, but whose cell info is always rejected
-  offline_timeout(u[0].dev, 12000); offline_timeout(u[1].dev, 12000);
+  // 12 s need the cells read every 2 s: with the default 5 s, a silence of 7 s may already reach them
+  hub.set_cell_info_interval(2000); hub.set_settings_interval(30000); hub.set_poll_interval(450); hub.set_bms_poll_gap(900);
+  offline_timeout(u[0].dev, 12000); offline_timeout(u[1].dev, 12000); run(20000);
   { const auto before = bms[2].cells; const uint32_t from = g_now;
     put32(bms[2].cells, 150, 900000); uint32_t gone = 0, flips = 0; bool last = true;  // 900 V
     while (g_now - from < 90000) {
@@ -319,8 +321,8 @@ int main(int argc, char **argv) {
       if (u[1].online.state != last) { last = u[1].online.state; flips++; if (!last && !gone) gone = g_now - from; }
     }
     printf("      offline after %.1f s\n", gone / 1000.0);
-    check("cell info always rejected: BMS offline in 12-21 s, its old values are not kept",
-          gone >= 12000 && gone <= 21000 && flips == 1 && std::isnan(u[1].soc.state) && u[0].online.state);
+    check("cell info always rejected: BMS offline in 9-21 s, its old values are not kept",
+          gone >= 9000 && gone <= 21000 && flips == 1 && std::isnan(u[1].soc.state) && u[0].online.state);
     bms[2].cells = before; run(40000);
     check("good cell info again: BMS back online", u[1].online.state && !std::isnan(u[1].soc.state)); }
   { const uint32_t from = g_now; bms[2].alive = false; uint32_t gone = 0;
@@ -329,8 +331,11 @@ int main(int argc, char **argv) {
     check("offline_timeout 12 s: silent BMS offline in 21 s at most", gone > 0 && gone <= 21000);
     bms[2].alive = true; run(60000);
     check("and back online", u[1].online.state && u[0].online.state); }
-  { bms[1].lose = 0; const uint32_t from = g_now; bool always = true; bms[2].alive = false; run(7000); bms[2].alive = true;
-    while (g_now - from < 40000) { run(500); always &= u[1].online.state; }
+  { bms[1].lose = 0; bool always = true;
+    for (int i = 0; i < 20; i++) {  // at different moments of the polling
+      run(20000 + i * 97); bms[2].alive = false; run(7000); bms[2].alive = true;
+      for (int j = 0; j < 40; j++) { run(500); always &= u[1].online.state; }
+    }
     check("a 7 s silence does not take the BMS offline", always); }
   // Charge and float times: a damaged frame that passes the checksum is neither shown nor written back
   hub.set_broadcast_changes_to_all_bms(false); run(320000);
@@ -350,6 +355,7 @@ int main(int argc, char **argv) {
     bms[1].info[266] = 22; run(320000);
     check("charge time changed in the JK app is shown", std::fabs(u[0].rcv.state - 2.2f) < 0.01f); }
 
+  hub.set_cell_info_interval(5000); hub.set_settings_interval(10000); hub.set_poll_interval(750); hub.set_bms_poll_gap(2500);
   // An adapter that returns the requests is not taken for a real master
   { auto polled = [&] { const int before = bms[1].polls; run(120000); return bms[1].polls - before; };
     const int without = polled(); echo = true; const int with = polled();

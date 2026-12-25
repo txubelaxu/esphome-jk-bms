@@ -11,7 +11,7 @@ std::deque<uint8_t> g_rx;
 static std::deque<std::pair<uint32_t, Bytes>> in_flight;
 struct FakeBms { bool answers{true}, answers_info{true}; bool answers_settings{true}; uint8_t reg[256]{}; };
 static std::map<int, FakeBms> bms;
-static int polls, empty_polls, collisions;
+static int polls, empty_polls, silent_polls, collisions;
 static uint32_t write_sent, answer_delay = 60;
 
 static Bytes with_crc(Bytes b) {
@@ -30,7 +30,7 @@ void bus_tx(const Bytes &f) {
     in_flight.push_back({g_now + answer_delay, with_crc(Bytes(f.begin(), f.begin() + 6))});
     return;
   }
-  polls++; empty_polls += !bms.count(a);
+  polls++; empty_polls += !bms.count(a); silent_polls += bms.count(a) && !bms[a].answers;
   const int type = f[3] == 0x1E ? 1 : f[3] == 0x20 ? 2 : 3;
   if (!there || (type == 3 && !bms[a].answers_info) || (type == 1 && !bms[a].answers_settings)) return;
   Bytes r(300, 0); r[0] = 0x55; r[1] = 0xAA; r[2] = 0xEB; r[3] = 0x90; r[4] = type;
@@ -93,7 +93,7 @@ int main() {
            1200.0 / (b.dev[0].cells.size() - std::count_if(b.dev[0].cells.begin(), b.dev[0].cells.end(), [&](uint32_t t) { return t < from; })),
            b.longest_gap(from) / 1000.0, 100 * empty_polls / polls);
     check("2 BMS: cells never older than 9 s", b.longest_gap(from) < 9000);
-    check("2 BMS: less than a third of the requests to empty addresses", empty_polls * 3 < polls);
+    check("2 BMS: at most 4 % of the requests to empty addresses", empty_polls * 25 <= polls);
     uint32_t total = 0, worst = 0;
     for (int i = 0; i < 100; i++) {
       b.run(10000 + 137 * i % 3000); write_sent = 0; const uint32_t asked = g_now;
@@ -104,8 +104,24 @@ int main() {
     check("writes sent soon", total / 100 < 150 && worst < 700);
     bms[2].answers = false; b.run(60000); b.dev[1].settings = false; bms[2].answers = true; const uint32_t back = g_now; b.run(15000);
     check("a BMS that comes back is read again within 15 s", b.dev[1].cells.back() > back);
-    bms[7]; b.run(90000); check("a BMS without configuration is found too", b.hub.is_node_available(7));
+    bms[7]; b.run(14 * 60000); check("a BMS connected later without configuration is found too", b.hub.is_node_available(7));
     check("2 BMS: no collisions", collisions == 0); }
+  { Bench b(2); bms[15]; b.run(70000); check("at the start, a BMS at the wrong address is found within 70 s", b.hub.is_node_available(15)); }
+  { Bench b(15); while (b.longest_gap(1000) == g_now - 1000 && g_now < 200000) b.run(8);
+    printf("      (15 BMS: cells of all of them read %.1f s after the start)\n", g_now / 1000.0 - 1);
+    check("15 BMS: all found and read within 45 s of the start", g_now < 46000); }
+  { Bench b(2); fast(b.hub); b.run(60000); bms[2].answers = false; b.run(60000);
+    polls = silent_polls = 0; const uint32_t from = g_now; b.run(600000);
+    printf("      (fast, BMS 2 missing: %d%% of the requests to it, BMS 1 longest gap %.1f s)\n", 100 * silent_polls / polls, b.dev[0].longest_gap(from) / 1000.0);
+    check("fast, BMS 2 missing: it does not slow down BMS 1", silent_polls * 2 < polls && b.dev[0].longest_gap(from) < 3300);
+    uint32_t slowest = 0;
+    for (int i = 0; i < 20; i++) {
+      bms[2].answers = false; b.run(60000 + 137 * i); b.dev[1].settings = false; bms[2].answers = true; const uint32_t back = g_now;
+      while (b.dev[1].cells.back() < back && g_now - back < 60000) b.run(8);
+      slowest = std::max(slowest, g_now - back);
+    }
+    printf("      (and read again %.1f s after it comes back at most)\n", slowest / 1000.0);
+    check("fast: a BMS that comes back is read within 8 s", slowest < 8000); }
   { Bench b(15); b.run(120000); const uint32_t from = g_now; b.run(1200000);
     printf("      (15 BMS: longest gap %.1f s)\n", b.longest_gap(from) / 1000.0);
     check("15 BMS: cells of all of them always read (offline limit 60 s)", b.longest_gap(from) < 40000); }

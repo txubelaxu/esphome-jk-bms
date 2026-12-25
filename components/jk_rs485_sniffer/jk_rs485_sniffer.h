@@ -59,6 +59,7 @@ class JkRS485Sniffer : public uart::UARTDevice, public output::TalkPin, public C
         rs485_network_node[cont].last_poll_sent=0;
         rs485_network_node[cont].last_polled_type=0;
         rs485_network_node[cont].missed_requests=0;
+        rs485_network_node[cont].scan_attempts=0;
     }    
     last_master_activity=0;
     last_message_received_acting_as_master=0;
@@ -226,6 +227,7 @@ class JkRS485Sniffer : public uart::UARTDevice, public output::TalkPin, public C
      uint32_t last_poll_sent;   // last poll (not the writes), ESP acting as master only
      uint8_t last_polled_type;  // frame type of the last poll
      uint8_t missed_requests;   // consecutive polls without any frame received
+     uint8_t scan_attempts;     // unanswered searches since it was last available, up to FAST_SCAN_ATTEMPTS
   };
   struct struct_rs485_network_node rs485_network_node[16];
   

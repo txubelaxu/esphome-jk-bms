@@ -59,6 +59,8 @@ class JkRS485Bms : public PollingComponent, public jk_rs485_sniffer::JkRS485Snif
   void set_address(uint8_t address) { address_ = address; }
 
   uint8_t get_address() const override { return this->address_; }
+  // Last alarm bitmask received, all 32 bits. Only valid while the errors_bitmask sensor is not NaN.
+  uint32_t errors_bitmask() const { return this->errors_bitmask_; }
 
   void trigger_bms2sniffer_event(std::string event, std::uint8_t frame_type);
 
@@ -725,6 +727,7 @@ class JkRS485Bms : public PollingComponent, public jk_rs485_sniffer::JkRS485Snif
                      uint16_t *merged);
   uint32_t last_settings_ms_{0};
   uint32_t last_cellinfo_ms_{0};
+  uint32_t errors_bitmask_{0};
   static constexpr uint32_t ONLINE_DATA_MAX_AGE_MS = 60000;
   static constexpr uint32_t OFFLINE_TIMEOUT_MIN_MS = 30000;
 

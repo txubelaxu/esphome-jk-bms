@@ -154,7 +154,7 @@ static const uint8_t FRAME_VERSION_JK04 = 0x01;
 static const uint8_t FRAME_VERSION_JK02_24S = 0x02;
 static const uint8_t FRAME_VERSION_JK02_32S = 0x03;
 
-static const uint8_t ERRORS_SIZE = 24;
+static const uint8_t ERRORS_SIZE = 29;
 static const char *const ERRORS[ERRORS_SIZE] = {
     "Wire resistance",                   // Bit 0
     "MOS OTP",                           // Bit 1
@@ -180,6 +180,12 @@ static const char *const ERRORS[ERRORS_SIZE] = {
     "Battery Over Temp Alarm",           // Bit 21
     "Temperature sensor anomaly",        // Bit 22
     "PLCModule anomaly",                 // Bit 23
+    // Bits 24-28: names from the 32-bit table of jk_bms_ble (syssi), same frame
+    "SCP release failed",                // Bit 24
+    "Discharge OCP II",                  // Bit 25
+    "Discharge OCP III",                 // Bit 26
+    "Discharge UTP",                     // Bit 27
+    "GPS remote lock",                   // Bit 28
 };
 
 static const uint8_t OPERATION_MODES_SIZE = 4;
@@ -770,6 +776,8 @@ void JkRS485Bms::decode_jk02_cell_info_(const std::vector<uint8_t> &data) {
     //raw_errors_bitmask = (((uint16_t(data[136 + offset]) << 0) | (uint16_t(data[137 + offset]) << 8)) << 16) | raw_errors_bitmask;
     uint32_t raw_errors_bitmask = (uint32_t(data[134 + 3 + offset])<<24) | (uint32_t(data[134 + 2 + offset])<<16) | (uint32_t(data[134 + 1 + offset])<<8) | (uint32_t(data[134 + 0 + offset])<<0);
     //ESP_LOGD(TAG, "raw_errors_bitmask: %s",uint32_to_binary(raw_errors_bitmask).c_str());
+    // A float holds 24 bits exactly: with bits 24-31 set, use errors_bitmask() for the exact value
+    this->errors_bitmask_ = raw_errors_bitmask;
     this->publish_state_(this->errors_bitmask_sensor_, (float) raw_errors_bitmask);
     this->publish_state_(this->errors_text_sensor_, this->error_bits_to_string_(raw_errors_bitmask));
   }

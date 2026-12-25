@@ -172,6 +172,19 @@ int main(int argc, char **argv) {
       all &= text.state == names[bit];
     }
     check("the 24 alarms, one by one, match their text", all);
+    const char *more[] = {"SCP release failed", "Discharge OCP II", "Discharge OCP III", "Discharge UTP", "GPS remote lock"};
+    all = true;
+    for (int bit = 24; bit < 29; bit++) {
+      auto f = good; f[169] = 1 << (bit - 24);
+      d.on_jk_rs485_sniffer_data(9, 2, sealed(f, 9), "");
+      all &= text.state == more[bit - 24] && d.errors_bitmask() == 1u << bit;
+    }
+    check("alarms 24 to 28 are named too", all);
+    auto f = good; f[166] = 0x11; f[169] = 0x1A;  // a float would lose the low bits
+    d.on_jk_rs485_sniffer_data(9, 2, sealed(f, 9), "");
+    check("high and low alarms together: exact bitmask", d.errors_bitmask() == 0x1A000011);
+    d.on_jk_rs485_sniffer_data(9, 2, sealed(good, 9), "");
+    check("and cleared afterwards", d.errors_bitmask() == 0 && text.state.empty());
   }
   bms[1].cells = good; bms[1].cells[134] = bms[1].cells[135] = bms[1].cells[136] = 0xFF; run(12000);
   check("cell resistances raise no alarm", !x0.alarm.state && !x0.dchocp.state && !x0.dchmos.state && x0.active.state == 0);

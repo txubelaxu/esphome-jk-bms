@@ -56,9 +56,6 @@ class JkRS485Sniffer : public uart::UARTDevice, public output::TalkPin, public C
         rs485_network_node[cont].last_device_settings_request_received_OK=0;
         rs485_network_node[cont].last_cell_info_request_received_OK=0;
         rs485_network_node[cont].last_device_info_request_received_OK=0;
-        rs485_network_node[cont].counter_cell_info_received=0;
-        rs485_network_node[cont].counter_device_settings_received=0;
-        rs485_network_node[cont].counter_device_info_received=0;  
         rs485_network_node[cont].last_poll_sent=0;
         rs485_network_node[cont].last_polled_type=0;
         rs485_network_node[cont].missed_requests=0;
@@ -94,8 +91,6 @@ class JkRS485Sniffer : public uart::UARTDevice, public output::TalkPin, public C
   void set_poll_interval(uint32_t ms) { this->poll_interval_ = ms; }
   void set_bms_poll_gap(uint32_t ms) { this->bms_poll_gap_ = ms; }
 
-  void set_rx_timeout(uint16_t rx_timeout) { rx_timeout_ = rx_timeout; }
-
   void handle_bms2sniffer_event(std::uint8_t slave_address, std::string event, std::uint8_t frame_type);
 
   void handle_bms2sniffer_switch_or_number_uint32_event(std::uint8_t slave_address, std::uint8_t third_element_of_frame, std::uint16_t register_address, std::uint32_t value);
@@ -109,6 +104,11 @@ class JkRS485Sniffer : public uart::UARTDevice, public output::TalkPin, public C
   // Value of a 16-bit write to this register still waiting or not verified yet
   bool get_pending_uint16(uint8_t address, uint8_t third_element_of_frame, uint16_t register_address,
                           uint16_t *value) const;
+  // Asks this BMS for its device info frame again, as soon as the bus allows it
+  void request_device_info(uint8_t address) {
+    if (address < 16)
+      this->rs485_network_node[address].last_device_info_request_received_OK = 0;
+  }
   // Counts and logs a write that did not reach the BMS
   void write_failed(uint8_t address, uint8_t third_element_of_frame, uint16_t register_address, const char *reason);
 
@@ -164,7 +164,6 @@ class JkRS485Sniffer : public uart::UARTDevice, public output::TalkPin, public C
 
   std::vector<uint8_t> rx_buffer_;
   std::vector<uint8_t> rx_frame_;  // last response received
-  uint16_t rx_timeout_{50};
   bool broadcast_changes_to_all_bms_{false};
 
   // Writes to the BMSs (numbers, switches), sent one per bus silence by loop()
@@ -195,6 +194,10 @@ class JkRS485Sniffer : public uart::UARTDevice, public output::TalkPin, public C
   uint32_t last_jk_rs485_pooling_trial_{0};
   bool rx_pending_{false};  // complete frames may be waiting in rx_buffer_ for the next loop
   uint32_t rx_truncated_{0};
+  // Last request sent (11 bytes), to recognize it when the RS485 adapter returns it
+  uint8_t sent_request_[11];
+  bool echo_possible_{false};
+  uint32_t rx_echoes_{0};
   uint32_t rx_discarded_bytes_{0};
   uint32_t rx_response_checksum_fail_{0};
   uint32_t rx_preamble_drop_{0};
@@ -220,9 +223,6 @@ class JkRS485Sniffer : public uart::UARTDevice, public output::TalkPin, public C
      uint32_t last_device_settings_request_received_OK;
      uint32_t last_device_info_request_received_OK;
      uint32_t last_cell_info_request_received_OK;
-     uint16_t counter_cell_info_received;
-     uint16_t counter_device_settings_received;
-     uint16_t counter_device_info_received;      
      uint32_t last_poll_sent;   // last poll (not the writes), ESP acting as master only
      uint8_t last_polled_type;  // frame type of the last poll
      uint8_t missed_requests;   // consecutive polls without any frame received

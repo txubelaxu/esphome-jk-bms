@@ -723,6 +723,8 @@ class JkRS485Bms : public PollingComponent, public jk_rs485_sniffer::JkRS485Snif
   bool device_info_ok_{false};
   uint16_t switches_register_raw_{0};  // register 0x1114 as last read from the BMS
   uint16_t times_register_raw_{0};     // register 0x1504 as last read from the BMS
+  uint16_t times_register_expected_{0};  // value just written, or read once and not confirmed yet
+  bool times_expected_{false};
   bool merge_uint16_(uint8_t third_element_of_frame, uint16_t register_address, uint16_t value, uint16_t mask,
                      uint16_t *merged);
   uint32_t last_settings_ms_{0};

@@ -289,6 +289,10 @@ bool JkRS485Bms::merge_uint16_(uint8_t third_element_of_frame, uint16_t register
   uint16_t current = times ? this->times_register_raw_ : this->switches_register_raw_;
   this->parent_->get_pending_uint16(this->address_, third_element_of_frame, register_address, &current);
   *merged = (uint16_t) ((current & ~mask) | (value & mask));
+  if (times) {
+    this->times_register_expected_ = *merged;
+    this->times_expected_ = true;
+  }
   return true;
 }
 
@@ -554,13 +558,9 @@ void JkRS485Bms::decode_jk02_cell_info_(const std::vector<uint8_t> &data) {
     ESP_LOGVV(TAG, "Debug point 000 %d (--> %f) (--> %f)",i, cell_voltage, cell_resistance);
 
 
-    ESP_LOGD(TAG, "[ADDRESS: %02X]  %02d --> V: %fV",this->address_,i, cell_voltage);
-    if(this->address_==1 && i==2){
-      this->publish_state_(this->cells_[i].cell_voltage_sensor_, cell_voltage);
-    } else {
-      this->publish_state_(this->cells_[i].cell_voltage_sensor_, cell_voltage);
-    }
-    ESP_LOGD(TAG, "                  --> R: %fohm",cell_resistance);
+    ESP_LOGVV(TAG, "[ADDRESS: %02X]  %02d --> V: %fV",this->address_,i, cell_voltage);
+    this->publish_state_(this->cells_[i].cell_voltage_sensor_, cell_voltage);
+    ESP_LOGVV(TAG, "                  --> R: %fohm",cell_resistance);
     this->publish_state_(this->cells_[i].cell_resistance_sensor_, cell_resistance);  
 
     //cell_count_real=i;
@@ -778,6 +778,11 @@ void JkRS485Bms::decode_jk02_cell_info_(const std::vector<uint8_t> &data) {
     //ESP_LOGD(TAG, "raw_errors_bitmask: %s",uint32_to_binary(raw_errors_bitmask).c_str());
     // A float holds 24 bits exactly: with bits 24-31 set, use errors_bitmask() for the exact value
     this->errors_bitmask_ = raw_errors_bitmask;
+    // Alarms 24 to 28 have no binary sensor of their own, but they are alarms too
+    for (uint8_t bit = 24; bit < ERRORS_SIZE; bit++) {
+      this->battery_total_alarms_count_++;
+      this->battery_total_alarms_active_ += (raw_errors_bitmask >> bit) & 1;
+    }
     this->publish_state_(this->errors_bitmask_sensor_, (float) raw_errors_bitmask);
     this->publish_state_(this->errors_text_sensor_, this->error_bits_to_string_(raw_errors_bitmask));
   }
@@ -1188,7 +1193,7 @@ void JkRS485Bms::decode_jk02_settings_(const std::vector<uint8_t> &data) {
   this->publish_state_(this->discharging_switch_, (bool) data[122]);
 
   // 126 [120 = 0x78]  4   0x01 0x00 0x00 0x00    Balancer switch
-  ESP_LOGI(TAG, "  Balancer switch: %s", ((bool) data[126]) ? "on" : "off");
+  ESP_LOGV(TAG, "  Balancer switch: %s", ((bool) data[126]) ? "on" : "off");
   // 02.10.10.78.00.02.04.00.00.00.00.37.A9
   // 02.10.10.78.00.02.04.00.00.00.01.F6.69.
   ESP_LOGV(TAG, " [0x%02X]* balancer_switch_                                     is byte %02X address %p",this->address_,(data[126]),(void *) this->balancer_switch_);
@@ -1259,7 +1264,7 @@ void JkRS485Bms::decode_jk02_settings_(const std::vector<uint8_t> &data) {
   // 274 [268]  4   0x00 0x00 0x00 0x00    TIMProdischarge: Discharge pre-charging time
   // ESP_LOGI(TAG, "         274: %02X%02X%02X%02X",data[274],data[275],data[276],data[277]);
   temp_param_value=uint32_to_float(&data[274]);   
-  ESP_LOGI(TAG, "  Precharging time from discharged: %f s", temp_param_value); ///(float) ((int32_t) jk_get_32bit(274)));
+  ESP_LOGV(TAG, "  Precharging time from discharged: %f s", temp_param_value); ///(float) ((int32_t) jk_get_32bit(274)));
   this->publish_state_(this->precharging_time_from_discharge_number_, temp_param_value); ///(float) ((int32_t) jk_get_32bit(274)));  
 
   // 278   4   0x00 0x00 0x00 0x00  //60 e3 16 00          10023c3218feffffffbfe90102000000000001
@@ -1468,10 +1473,25 @@ void JkRS485Bms::decode_device_info_(const std::vector<uint8_t> &data) {
   this->publish_state_(this->uart1_protocol_number_sensor_, (uint8_t) data[178]);
   this->publish_state_(this->uart2_protocol_number_sensor_, (uint8_t) data[212]);
 
+  // Both times share a register, so changing one writes the other back as read here. A damaged
+  // frame can pass the 8-bit sum: a new value must be read twice in a row, unless it is the one
+  // just written.
+  const uint16_t times = (uint16_t) ((uint16_t) data[266] << 8 | data[267]);
+  const bool confirmed = (this->device_info_ok_ && times == this->times_register_raw_) ||
+                         (this->times_expected_ && times == this->times_register_expected_);
+  if (!confirmed) {
+    ESP_LOGD(TAG, "New charge/float times 0x%04X from address %02X, reading them again", times, this->address_);
+    this->times_register_expected_ = times;
+    this->times_expected_ = true;
+    if (this->parent_ != nullptr)
+      this->parent_->request_device_info(this->address_);
+    return;
+  }
+
   this->publish_state_(this->cell_request_charge_voltage_time_number_, (float) data[266]*0.1f);
   this->publish_state_(this->cell_request_float_voltage_time_number_, (float) data[267]*0.1f);
 
-  this->times_register_raw_ = (uint16_t) ((uint16_t) data[266] << 8 | data[267]);
+  this->times_register_raw_ = times;
   this->device_info_ok_ = true;
   this->trigger_bms2sniffer_event("WORKING ! #####",03);  
 }
@@ -1558,6 +1578,7 @@ void JkRS485Bms::publish_device_unavailable_() {
 
   this->settings_ok_ = false;
   this->device_info_ok_ = false;
+  this->times_expected_ = false;
   this->cellinfo_ok_ = false;
   this->voltage_ok_ = false;
   this->soc_ok_ = false;
@@ -1755,37 +1776,13 @@ void JkRS485Bms::publish_state_(sensor::Sensor *sensor, float value) {
 
 
 void JkRS485Bms::publish_state_(JkRS485BmsSwitch *obj, const bool &state) {
-  if (obj == nullptr) {
-    ESP_LOGVV(TAG, "Object is nullptr");
-    return;
-  }
-
-  const size_t free_heap = heap_caps_get_largest_free_block(MALLOC_CAP_8BIT);
-
-  if (reinterpret_cast<uintptr_t>(obj) > 0x3f000000) {
-    ESP_LOGV(TAG, "       ]* Publishing state %d for object with address %p [%f] %s", state, (void*)obj, ((float)free_heap/1024), obj->get_name().c_str());
+  if (obj != nullptr)
     obj->publish_state(state);
-    ESP_LOGV(TAG, "  --------------------------------------- PUBLISHED     0x%02X publish_state(state) of %s", reinterpret_cast<uintptr_t>(obj), obj->get_name().c_str());
-  } else {
-    ESP_LOGE(TAG, "  NOT PUBLISHED, because object changed its pointer ?? ---------]* 0x%02X", reinterpret_cast<uintptr_t>(obj));
-  }
 }
 
 void JkRS485Bms::publish_state_(JkRS485BmsNumber *number, float value) {
-  if (number == nullptr) {
-    ESP_LOGVV(TAG, "Object is nullptr");
-    return;
-  }
-
-  const size_t free_heap = heap_caps_get_largest_free_block(MALLOC_CAP_8BIT);
-
-  if (reinterpret_cast<uintptr_t>(number) > 0x3f000000) {
-    ESP_LOGV(TAG, "       ]* Publishing state %f for object with address %p [%f] %s", value, (void*)number, ((float)free_heap/1024), number->get_name().c_str());
+  if (number != nullptr)
     number->publish_state(value);
-    ESP_LOGV(TAG, "  --------------------------------------- PUBLISHED     0x%02X publish_state(state) of %s", reinterpret_cast<uintptr_t>(number), number->get_name().c_str());
-  } else {
-    ESP_LOGE(TAG, "  NOT PUBLISHED, because object changed its pointer ?? ---------]* 0x%02X", reinterpret_cast<uintptr_t>(number));
-  }
 }
 
 //bool JkRS485Bms::write_register(uint8_t address, uint32_t value, uint8_t length) {

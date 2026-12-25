@@ -131,15 +131,12 @@ void JkRS485Sniffer::handle_bms2sniffer_event(std::uint8_t slave_address, std::s
 
   if (frame_type==1){
     this->rs485_network_node[slave_address].last_device_settings_request_received_OK=now;  
-    this->rs485_network_node[slave_address].counter_device_settings_received++;
     ESP_LOGD(TAG, "updated last_device_settings_request_received_OK");
   } else if (frame_type==2){
     this->rs485_network_node[slave_address].last_cell_info_request_received_OK=now;  
-    this->rs485_network_node[slave_address].counter_cell_info_received++;
     ESP_LOGD(TAG, "updated last_cell_info_request_received_OK");
   } else if (frame_type==3){
     this->rs485_network_node[slave_address].last_device_info_request_received_OK=now;  
-    this->rs485_network_node[slave_address].counter_device_info_received++;
     ESP_LOGD(TAG, "updated last_device_info_request_received_OK");
   } else {
 
@@ -292,6 +289,10 @@ void JkRS485Sniffer::send_frame_(const uint8_t *frame, size_t size, uint8_t addr
   this->flush();
   if (talk_pin_needed_) { this->talk_pin_->digital_write(0); }
   delayMicroseconds(50); //50us
+
+  this->echo_possible_ = size == sizeof(this->sent_request_);
+  if (this->echo_possible_)
+    memcpy(this->sent_request_, frame, size);
 
   const uint32_t now=millis();
   this->rs485_network_node[address].last_request_sent=now;
@@ -829,8 +830,16 @@ RxResult JkRS485Sniffer::manage_rx_buffer_() {
       return RxResult::RX_CONTINUE;
     }
     if (i + JKPB_RS485_MASTER_REQUEST_SIZE <= preamble_index && crc_ok(i, JKPB_RS485_MASTER_REQUEST_SIZE)) {
-      ESP_LOGD(TAG, "REAL master is speaking to address 0x%02X (request)", address);
+      // Some RS485 adapters return what the ESP sends: that is not a real master
+      const bool echo = this->echo_possible_ && memcmp(raw + i, this->sent_request_, sizeof(this->sent_request_)) == 0;
       this->discard_rx_(i);
+      if (echo) {
+        this->consume_rx_(JKPB_RS485_MASTER_REQUEST_SIZE);
+        this->echo_possible_ = false;
+        this->rx_echoes_++;
+        return RxResult::RX_CONTINUE;
+      }
+      ESP_LOGD(TAG, "REAL master is speaking to address 0x%02X (request)", address);
       this->consume_rx_(JKPB_RS485_MASTER_REQUEST_SIZE);
       this->rs485_network_node[0].last_message_received = millis();
       this->detected_master_activity_now();
@@ -888,6 +897,8 @@ RxResult JkRS485Sniffer::manage_rx_buffer_() {
     return RxResult::RX_CONTINUE;
   }
 
+  this->echo_possible_ = false;  // answered: the same request later comes from a real master
+
   // Reuses the same memory for every frame
   const std::vector<uint8_t> &data = this->rx_frame_;
   this->rx_frame_.assign(raw, raw + JKPB_RS485_RESPONSE_SIZE);
@@ -918,7 +929,6 @@ RxResult JkRS485Sniffer::manage_rx_buffer_() {
 
 void JkRS485Sniffer::dump_config() {
   ESP_LOGCONFIG(TAG, "JkRS485Sniffer:");
-  ESP_LOGCONFIG(TAG, "  RX timeout: %d ms", this->rx_timeout_);
   ESP_LOGCONFIG(TAG, "  Cell info every %u ms, settings every %u ms, polls every %u ms (same BMS: %u ms)",
                 (unsigned) this->cell_info_interval_, (unsigned) this->settings_interval_,
                 (unsigned) this->poll_interval_, (unsigned) this->bms_poll_gap_);
@@ -926,6 +936,7 @@ void JkRS485Sniffer::dump_config() {
                 (unsigned) this->rx_response_checksum_fail_);
   ESP_LOGCONFIG(TAG, "  RX resyncs: %u, truncated: %u, discarded bytes: %u", (unsigned) this->rx_preamble_drop_,
                 (unsigned) this->rx_truncated_, (unsigned) this->rx_discarded_bytes_);
+  ESP_LOGCONFIG(TAG, "  Own requests returned by the RS485 adapter: %u", (unsigned) this->rx_echoes_);
   ESP_LOGCONFIG(TAG, "  Writes verified: %u, sent again: %u, failed: %u", (unsigned) this->writes_verified_,
                 (unsigned) this->writes_retried_, (unsigned) this->writes_failed_);
 }

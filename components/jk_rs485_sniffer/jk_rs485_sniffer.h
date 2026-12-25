@@ -91,6 +91,7 @@ class JkRS485Sniffer : public uart::UARTDevice, public output::TalkPin, public C
   void set_settings_interval(uint32_t ms) { this->settings_interval_ = ms; }
   void set_poll_interval(uint32_t ms) { this->poll_interval_ = ms; }
   void set_bms_poll_gap(uint32_t ms) { this->bms_poll_gap_ = ms; }
+  void set_silence_after_answer(uint32_t ms) { this->silence_after_answer_ = ms; }
 
   void handle_bms2sniffer_event(std::uint8_t slave_address, std::string event, std::uint8_t frame_type);
 
@@ -116,6 +117,11 @@ class JkRS485Sniffer : public uart::UARTDevice, public output::TalkPin, public C
   uint32_t get_writes_verified() const { return this->writes_verified_; }
   uint32_t get_writes_retried() const { return this->writes_retried_; }
   uint32_t get_writes_failed() const { return this->writes_failed_; }
+  // Since the last restart: answers received, cut or damaged ones, and requests to a connected BMS
+  // that got nothing back
+  uint32_t get_frames_received() const { return this->rx_frames_ok_; }
+  uint32_t get_frames_damaged() const { return this->rx_truncated_ + this->rx_response_checksum_fail_; }
+  uint32_t get_polls_unanswered() const { return this->polls_unanswered_; }
   const std::string &get_last_failed_write() const { return this->last_failed_write_; }
 
  protected:
@@ -149,6 +155,8 @@ class JkRS485Sniffer : public uart::UARTDevice, public output::TalkPin, public C
   uint32_t settings_interval_{10000};
   uint32_t poll_interval_{750};
   uint32_t bms_poll_gap_{2500};
+  uint32_t silence_after_answer_{100};
+  bool answered_{false};  // the last request got its whole answer, so nothing else is on its way
   uint8_t poll_address_{0};
   uint8_t scan_address_{0};
   uint8_t unconfigured_scan_address_{0};
@@ -195,6 +203,7 @@ class JkRS485Sniffer : public uart::UARTDevice, public output::TalkPin, public C
   uint32_t last_jk_rs485_pooling_trial_{0};
   bool rx_pending_{false};  // complete frames may be waiting in rx_buffer_ for the next loop
   uint32_t rx_truncated_{0};
+  uint32_t polls_unanswered_{0};
   // Last request sent (11 bytes), to recognize it when the RS485 adapter returns it
   uint8_t sent_request_[11];
   bool echo_possible_{false};

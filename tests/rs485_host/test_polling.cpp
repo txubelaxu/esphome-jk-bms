@@ -12,7 +12,7 @@ static std::deque<std::pair<uint32_t, Bytes>> in_flight;
 struct FakeBms { bool answers{true}, answers_info{true}; bool answers_settings{true}; uint8_t reg[256]{}; };
 static std::map<int, FakeBms> bms;
 static int polls, empty_polls, silent_polls, collisions;
-static uint32_t write_sent, answer_delay = 60;
+static uint32_t write_sent, answer_delay = 60, part_gap = 8;
 
 static Bytes with_crc(Bytes b) {
   uint16_t c = 0xFFFF;
@@ -38,7 +38,7 @@ void bus_tx(const Bytes &f) {
   uint8_t s = 0; for (int i = 0; i < 299; i++) s += r[i];
   r[299] = s;
   const Bytes ack = with_crc({uint8_t(a), 0x10, 0x16, f[3], 0, 1}); r.insert(r.end(), ack.begin(), ack.end());
-  for (int i = 0; i < 4; i++) in_flight.push_back({g_now + answer_delay + 8 * i, Bytes(r.begin() + 77 * i, r.begin() + 77 * (i + 1))});
+  for (int i = 0; i < 4; i++) in_flight.push_back({g_now + answer_delay + part_gap * i, Bytes(r.begin() + 77 * i, r.begin() + 77 * (i + 1))});
 }
 // Like jk_rs485_bms: the cells are only accepted once the settings are known
 struct Dev : JkRS485SnifferDevice {
@@ -171,5 +171,17 @@ int main() {
   { Bench b(2); fast(b.hub); b.run(60000); bms[1].answers_settings = false; const uint32_t from = g_now;
     b.hub.handle_bms2sniffer_switch_or_number_uint32_event(1, 0x10, 0x20, 1); b.run(45000);
     check("settings that never come: reported as failed, cells of both still read", b.hub.get_writes_failed() == 1 && b.longest_gap(from) < 8000); }
+  answer_delay = 60;
+  auto quick_bus = [](JkRS485Sniffer &hub) { fast(hub); hub.set_poll_interval(100); hub.set_bms_poll_gap(500); };
+  { Bench b(15); quick_bus(b.hub); b.run(120000); const uint32_t from = g_now; b.run(600000);
+    printf("      (short silence, 15 BMS: longest gap %.1f s)\n", b.longest_gap(from) / 1000.0);
+    check("short silence, 15 BMS: cells never older than 7 s, no collisions", b.longest_gap(from) < 7000 && collisions == 0); }
+  for (const uint32_t gap : {90, 200}) {  // the answer comes in four parts with pauses
+    part_gap = gap; Bench b(4); quick_bus(b.hub); b.run(60000); const uint32_t from = g_now; b.run(300000);
+    check("short silence: nothing sent during the pauses of an answer", collisions == 0 && b.longest_gap(from) < 9000); }
+  part_gap = 8;
+  { Bench b(2); quick_bus(b.hub); b.run(60000); bms[2].answers = false; const uint32_t from = g_now; b.run(300000);
+    check("short silence, BMS 2 missing: no collisions, BMS 1 on time", collisions == 0 && b.dev[0].longest_gap(from) < 3300);
+    check("unanswered requests counted, no damaged frames", b.hub.get_polls_unanswered() >= 3 && b.hub.get_frames_damaged() == 0 && b.hub.get_frames_received() > 150); }
   return failures;
 }

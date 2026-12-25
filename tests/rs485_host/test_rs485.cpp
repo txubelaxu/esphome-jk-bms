@@ -31,7 +31,9 @@ static std::vector<uint8_t> sealed(std::vector<uint8_t> f, int addr) {
   f[299] = s; f[300] = addr;
   return f;
 }
+static bool echo = false;  // the RS485 adapter returns what the ESP sends
 void bus_tx(const std::vector<uint8_t> &f) {
+  if (echo) for (auto b : f) g_rx.push_back(b);
   if (!in_flight.empty()) collisions++;
   const int addr = f[0], reg = f[2] << 8 | f[3];
   const bool poll = f[2] == 0x16;
@@ -136,9 +138,9 @@ int main(int argc, char **argv) {
         x0.dchocp.state && x0.dchmos.state && x0.active.state == 4 && !u[1].dchocp.state);
   {
     // Each alarm on its own: only its sensor turns on, and the text names the same alarm
-    static JkRS485Bms d{}; static binary_sensor::BinarySensor s[24]; static text_sensor::TextSensor text;  // without the optional cell count number
+    static JkRS485Bms d{}; static binary_sensor::BinarySensor s[24]; static text_sensor::TextSensor text; static sensor::Sensor active;  // without the optional cell count number
     static const char *const names[24] = {"Wire resistance", "MOS OTP", "Cell quantity", "Current sensor error", "Cell OVP", "Battery OVP", "Charge OCP", "Charge SCP", "Charge OTP", "Charge UTP", "CPU aux comm error", "Cell UVP", "Battery UVP", "Discharge OCP", "Discharge SCP", "Discharge OTP", "Charge MOS", "Discharge MOS", "GPS disconneted", "Modify PWD. in time", "Discharge On Failed", "Battery Over Temp Alarm", "Temperature sensor anomaly", "PLCModule anomaly"};
-    d.set_sniffer_parent(&hub); d.set_address(9); d.set_errors_text_sensor(&text);
+    d.set_sniffer_parent(&hub); d.set_address(9); d.set_errors_text_sensor(&text); d.set_battery_total_alarms_active_sensor(&active);
     d.set_alarm_wireres_binary_sensor(&s[0]);
     d.set_alarm_mosotp_binary_sensor(&s[1]);
     d.set_alarm_cellquantity_binary_sensor(&s[2]);
@@ -177,9 +179,9 @@ int main(int argc, char **argv) {
     for (int bit = 24; bit < 29; bit++) {
       auto f = good; f[169] = 1 << (bit - 24);
       d.on_jk_rs485_sniffer_data(9, 2, sealed(f, 9), "");
-      all &= text.state == more[bit - 24] && d.errors_bitmask() == 1u << bit;
+      all &= text.state == more[bit - 24] && d.errors_bitmask() == 1u << bit && active.state == 1;
     }
-    check("alarms 24 to 28 are named too", all);
+    check("alarms 24 to 28 are named and counted too", all);
     auto f = good; f[166] = 0x11; f[169] = 0x1A;  // a float would lose the low bits
     d.on_jk_rs485_sniffer_data(9, 2, sealed(f, 9), "");
     check("high and low alarms together: exact bitmask", d.errors_bitmask() == 0x1A000011);
@@ -330,5 +332,31 @@ int main(int argc, char **argv) {
   { bms[1].lose = 0; const uint32_t from = g_now; bool always = true; bms[2].alive = false; run(7000); bms[2].alive = true;
     while (g_now - from < 40000) { run(500); always &= u[1].online.state; }
     check("a 7 s silence does not take the BMS offline", always); }
+  // Charge and float times: a damaged frame that passes the checksum is neither shown nor written back
+  hub.set_broadcast_changes_to_all_bms(false); run(320000);
+  { const auto good_info = bms[1].info; const float shown = u[0].rcv.state; bool kept = true; int polls = 0;
+    for (int at = 0; at < 3; at++) {  // the damaged one is asked for by the 5 minute poll
+      bms[1].info[266] = 0xFF - at; bms[1].info[267] = 0xEE; const uint32_t from = g_now;
+      while (g_now - from < 320000 && bms[1].info != good_info) {
+        run(5); for (auto &f : in_flight) if (f.second.size() == 308 && f.second[4] == 3 && f.second[300] == 1) { bms[1].info = good_info; polls++; }
+      }
+      run(10000); kept &= u[0].rcv.state == shown;
+    }
+    writes.clear(); u[0].rfv.call(3.0f); run(15000);
+    check("damaged charge time read once: not shown, not written back", polls == 3 && kept && writes.size() == 1 &&
+          writes[0][7] == good_info[266] && writes[0][8] == 30);
+    writes.clear(); u[0].rcv.call(1.1f); run(700); u[0].rfv.call(1.3f); run(700); u[0].rcv.call(1.7f); run(15000);
+    check("both times changed in a row: both kept", bms[1].info[266] == 17 && bms[1].info[267] == 13 && std::fabs(u[0].rcv.state - 1.7f) < 0.01f);
+    bms[1].info[266] = 22; run(320000);
+    check("charge time changed in the JK app is shown", std::fabs(u[0].rcv.state - 2.2f) < 0.01f); }
+
+  // An adapter that returns the requests is not taken for a real master
+  { auto polled = [&] { const int before = bms[1].polls; run(120000); return bms[1].polls - before; };
+    const int without = polled(); echo = true; const int with = polled();
+    printf("      requests in 120 s: %d without echo, %d with echo\n", without, with);
+    writes.clear(); u[0].heating.write_state(!u[0].heating.state); u[0].bulk.call(3.37f); run(20000);
+    check("adapter with echo: same polling, writes applied once, both online", with >= without - 2 && writes.size() == 2 &&
+          value(1, 38) == 3370 && u[0].online.state && u[1].online.state);
+    echo = false; }
   return failures;
 }

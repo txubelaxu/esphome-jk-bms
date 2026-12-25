@@ -1,9 +1,14 @@
+import logging
+
 import esphome.codegen as cg
 import esphome.config_validation as cv
+import esphome.final_validate as fv
 from esphome.components import uart
 from esphome.const import CONF_ID
 from esphome import pins
 from esphome.core import CORE
+
+_LOGGER = logging.getLogger(__name__)
 
 DEPENDENCIES = ["uart"]
 MULTI_CONF = True
@@ -49,6 +54,7 @@ CONFIG_SCHEMA = (
                 PROTOCOL_VERSION_OPTIONS, upper=True
             ),         
             cv.Optional(CONF_TALK_PIN): pins.internal_gpio_output_pin_schema,
+            # No longer used, accepted so that existing configurations stay valid
             cv.Optional(
                 CONF_RX_TIMEOUT, default="50ms"
             ): cv.positive_time_period_milliseconds,            
@@ -65,6 +71,27 @@ CONFIG_SCHEMA = (
     .extend(uart.UART_DEVICE_SCHEMA)
 )
 
+# Longest frame on the bus. ESPHome uses a 256-byte buffer by default.
+RESPONSE_SIZE = 308
+
+
+def warn_small_rx_buffer(config):
+    full_config = fv.full_config.get()
+    path = full_config.get_path_for_id(config[uart.CONF_UART_ID])[:-1]
+    size = full_config.get_config_for_path(path).get("rx_buffer_size")
+    if size is not None and size < RESPONSE_SIZE:
+        _LOGGER.warning(
+            "jk_rs485_sniffer: rx_buffer_size of %s is %d bytes and a JK answer has %d. "
+            "Set it to 512 or frames may be lost when the ESP is busy.",
+            config[uart.CONF_UART_ID],
+            size,
+            RESPONSE_SIZE,
+        )
+    return config
+
+
+FINAL_VALIDATE_SCHEMA = warn_small_rx_buffer
+
 JK_RS485_SNIFFER_COMPONENT_SCHEMA = cv.Schema(
     {
         cv.GenerateID(CONF_JK_RS485_SNIFFER_ID): cv.use_id(JkRS485Sniffer),
@@ -78,7 +105,6 @@ async def to_code(config):
     await cg.register_component(var, config)
 
     await uart.register_uart_device(var, config)
-    cg.add(var.set_rx_timeout(config[CONF_RX_TIMEOUT]))
 
     cg.add(var.set_cell_info_interval(config[CONF_CELL_INFO_INTERVAL]))
     cg.add(var.set_settings_interval(config[CONF_SETTINGS_INTERVAL]))

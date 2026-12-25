@@ -299,6 +299,7 @@ void JkRS485Sniffer::send_frame_(const uint8_t *frame, size_t size, uint8_t addr
   if (this->echo_possible_)
     memcpy(this->sent_request_, frame, size);
 
+  this->answered_ = false;
   const uint32_t now=millis();
   this->rs485_network_node[address].last_request_sent=now;
   this->last_jk_rs485_network_activity_=now;
@@ -549,6 +550,7 @@ void JkRS485Sniffer::send_request_to_slave(uint8_t address, uint8_t frame_type){
       auto &node = this->rs485_network_node[address];
       if (node.last_poll_sent != 0 && (int32_t) (node.last_message_received - node.last_poll_sent) < 0) {
         node.missed_requests++;
+        this->polls_unanswered_++;
         if (node.missed_requests >= MAX_MISSED_REQUESTS &&
             millis() - node.last_message_received > NO_MESSAGE_RECEIVED_TIME_SET_AS_UNAVAILABLE_MILLISECONDS) {
           ESP_LOGW(TAG, "No answer from address 0x%02X to %u consecutive requests, set as unavailable", address,
@@ -715,7 +717,11 @@ void JkRS485Sniffer::loop() {
     return;
 
   const uint32_t now = millis();
-  if (now - this->last_jk_rs485_network_activity_ <= MIN_SILENCE_NEEDED_BEFORE_SPEAKING_MILLISECONDS)
+  // As master, once the whole answer is here the bus is free: a short silence is enough. The long
+  // waits are for a missing answer, one that comes in parts, or the traffic of a real master.
+  const bool bus_free = this->act_as_master && this->answered_;
+  if (now - this->last_jk_rs485_network_activity_ <=
+      (bus_free ? this->silence_after_answer_ : MIN_SILENCE_NEEDED_BEFORE_SPEAKING_MILLISECONDS))
     return;
 
   // The bus is idle, so whatever is left is a truncated frame that will never be completed.
@@ -727,7 +733,7 @@ void JkRS485Sniffer::loop() {
   }
 
   // As master, leave time for the answer to the last request
-  if (this->act_as_master &&
+  if (this->act_as_master && !bus_free &&
       now - this->last_message_received_acting_as_master <= SILENCE_BEFORE_REUSING_NETWORK_ACTING_AS_MASTER)
     return;
 
@@ -920,6 +926,7 @@ RxResult JkRS485Sniffer::manage_rx_buffer_() {
 
   const uint32_t now = millis();
   this->rx_frames_ok_++;
+  this->answered_ = true;
   this->rs485_network_node[address].last_message_received = now;
   this->rs485_network_node[address].missed_requests = 0;
   if (address == 0) {
@@ -946,6 +953,7 @@ void JkRS485Sniffer::dump_config() {
   ESP_LOGCONFIG(TAG, "  Cell info every %u ms, settings every %u ms, polls every %u ms (same BMS: %u ms)",
                 (unsigned) this->cell_info_interval_, (unsigned) this->settings_interval_,
                 (unsigned) this->poll_interval_, (unsigned) this->bms_poll_gap_);
+  ESP_LOGCONFIG(TAG, "  Silence after an answer: %u ms", (unsigned) this->silence_after_answer_);
   ESP_LOGCONFIG(TAG, "  RX frames OK: %u, checksum failures: %u", (unsigned) this->rx_frames_ok_,
                 (unsigned) this->rx_response_checksum_fail_);
   ESP_LOGCONFIG(TAG, "  RX resyncs: %u, truncated: %u, discarded bytes: %u", (unsigned) this->rx_preamble_drop_,

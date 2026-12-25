@@ -20,6 +20,7 @@ CONF_CELL_INFO_INTERVAL = "cell_info_interval"
 CONF_SETTINGS_INTERVAL = "settings_interval"
 CONF_POLL_INTERVAL = "poll_interval"
 CONF_BMS_POLL_GAP = "bms_poll_gap"
+CONF_SILENCE_AFTER_ANSWER = "silence_after_answer"
 
 
 def interval(minimum, maximum):
@@ -63,8 +64,11 @@ CONFIG_SCHEMA = (
             cv.Optional(CONF_CELL_INFO_INTERVAL, default="5s"): interval(1000, 30000),
             cv.Optional(CONF_SETTINGS_INTERVAL, default="10s"): interval(5000, 30000),
             # Shortest time between two requests, to any BMS and to the same one
-            cv.Optional(CONF_POLL_INTERVAL, default="750ms"): interval(450, 5000),
+            cv.Optional(CONF_POLL_INTERVAL, default="750ms"): interval(100, 5000),
             cv.Optional(CONF_BMS_POLL_GAP, default="2500ms"): interval(500, 10000),
+            # As master, silence left on the bus once a BMS has answered completely. A lower
+            # poll_interval is only useful together with a short silence.
+            cv.Optional(CONF_SILENCE_AFTER_ANSWER, default="100ms"): interval(50, 400),
         }
     )
     .extend(cv.COMPONENT_SCHEMA)
@@ -110,6 +114,7 @@ async def to_code(config):
     cg.add(var.set_settings_interval(config[CONF_SETTINGS_INTERVAL]))
     cg.add(var.set_poll_interval(config[CONF_POLL_INTERVAL]))
     cg.add(var.set_bms_poll_gap(config[CONF_BMS_POLL_GAP]))
+    cg.add(var.set_silence_after_answer(config[CONF_SILENCE_AFTER_ANSWER]))
 
     if CONF_TALK_PIN in config:
        talk_pin = await cg.gpio_pin_expression(config[CONF_TALK_PIN])

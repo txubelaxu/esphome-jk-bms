@@ -1,0 +1,51 @@
+name: JK RS485
+
+on:  # yamllint disable-line rule:truthy
+  push:
+    paths:
+      - "components/jk_rs485_*/**"
+      - "tests/rs485_*/**"
+      - "*rs485*.yaml"
+      - ".github/workflows/rs485.yaml"
+  pull_request:
+    paths:
+      - "components/jk_rs485_*/**"
+      - "tests/rs485_*/**"
+      - "*rs485*.yaml"
+      - ".github/workflows/rs485.yaml"
+
+permissions:
+  contents: read
+
+jobs:
+  host-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test the components on a simulated bus
+        run: sh tests/rs485_host/run.sh
+
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install ESPHome
+        run: pip install "esphome>=2026.12.0"
+      - name: Check the examples with the code of this commit
+        run: |
+          for s in $(grep -hoE '!secret \w+' *jkpb-rs485*.yaml | cut -d' ' -f2 | sort -u); do echo "$s: test-value"; done > secrets.yaml
+          for f in *jkpb-rs485*.yaml; do
+            echo "== $f"
+            esphome -q -s external_components_source ./components config "$f" > /dev/null
+          done
+      - name: Build without and with entities
+        run: |
+          esphome compile tests/rs485_build/minimal.yaml
+          esphome compile tests/rs485_build/entities.yaml
+      - name: Build an example
+        run: esphome -s external_components_source ./components compile esp32-S3-example-jkpb-rs485_0master_2slaves.yaml

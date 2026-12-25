@@ -1,0 +1,30 @@
+# Smallest configuration that builds the JK RS485 components (used by the GitHub checks)
+esphome:
+  name: jk-rs485-build
+
+esp32:
+  board: esp32-s3-devkitc-1
+  framework:
+    type: esp-idf
+
+logger:
+  level: DEBUG
+
+external_components:
+  - source: ../../components
+    components: [jk_rs485_sniffer, jk_rs485_bms]
+
+uart:
+  id: uart_0
+  tx_pin: GPIO17
+  rx_pin: GPIO18
+  baud_rate: 115200
+
+jk_rs485_sniffer:
+  - id: sniffer0
+    uart_id: uart_0
+
+jk_rs485_bms:
+  - id: bms1
+    rs485_address: 0x01
+    jk_rs485_sniffer_id: sniffer0

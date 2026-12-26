@@ -57,13 +57,14 @@ esp32_ble_tracker:
   on_ble_advertise:
     then:
       - lambda: |-
-          if (x.get_name().rfind("JK-", 0) == 0 || x.get_name().rfind("JK_", 0) == 0) {
+          if (x.get_name().find("JK-") == 0 || x.get_name().find("JK_") == 0) {
             ESP_LOGI("ble_adv", "New JK-BMS found");
             ESP_LOGI("ble_adv", "  Name: %s", x.get_name().c_str());
             ESP_LOGI("ble_adv", "  MAC address: %s", x.address_str().c_str());
             ESP_LOGD("ble_adv", "  Advertised service UUIDs:");
             for (auto uuid : x.get_service_uuids()) {
-              ESP_LOGD("ble_adv", "    - %s", uuid.to_string().c_str());
+              char uuid_text[40];
+              ESP_LOGD("ble_adv", "    - %s", uuid.to_str(uuid_text));
             }
           }
 
@@ -86,22 +87,22 @@ jk_bms_ble:
 binary_sensor:
   - platform: jk_bms_ble
     jk_bms_ble_id: bms0
-    balancing:
+    status_balancing:
       name: "${bms0} balancing"
-    charging:
+    status_charging:
       name: "${bms0} charging"
-    discharging:
+    status_discharging:
       name: "${bms0} discharging"
     online_status:
       name: "${bms0} online status"
 
   - platform: jk_bms_ble
     jk_bms_ble_id: bms1
-    balancing:
+    status_balancing:
       name: "${bms1} balancing"
-    charging:
+    status_charging:
       name: "${bms1} charging"
-    discharging:
+    status_discharging:
       name: "${bms1} discharging"
     online_status:
       name: "${bms1} online status"
@@ -128,7 +129,7 @@ number:
       name: "${bms0} balance trigger voltage"
     balance_starting_voltage:
       name: "${bms0} balance starting voltage"
-    power_off_voltage:
+    cell_power_off_voltage:
       name: "${bms0} power off voltage"
     # ...
 
@@ -138,7 +139,7 @@ number:
       name: "${bms1} balance trigger voltage"
     balance_starting_voltage:
       name: "${bms1} balance starting voltage"
-    power_off_voltage:
+    cell_power_off_voltage:
       name: "${bms1} power off voltage"
     # ...
 

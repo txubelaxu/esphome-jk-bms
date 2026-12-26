@@ -1,0 +1,58 @@
+---
+name: Examples
+
+on:  # yamllint disable-line rule:truthy
+  push:
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - "images/**"
+  pull_request:
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - "images/**"
+  schedule:
+    # Every Monday: a new ESPHome release can break the examples without any change here
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  config:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install ESPHome
+        run: pip install esphome
+      - name: Validate all the examples with the code of this commit
+        run: sh tests/check_examples.sh
+
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        example:
+          - esp32-ble-v14-example-faker
+          - esp32-heltec-balancer-ble-example-faker
+          - esp32-example-faker
+          - esp8266-example-faker
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install ESPHome
+        run: pip install esphome
+      - name: Build
+        run: |
+          sh tests/check_examples.sh --secrets-only
+          esphome -s external_components_source "$PWD/components" compile ${{ matrix.example }}.yaml

@@ -1,9 +1,10 @@
 # esphome-jk-bms
 
-![GitHub actions](https://github.com/syssi/esphome-jk-bms/actions/workflows/ci.yaml/badge.svg)
-![GitHub stars](https://img.shields.io/github/stars/syssi/esphome-jk-bms)
-![GitHub forks](https://img.shields.io/github/forks/syssi/esphome-jk-bms)
-![GitHub watchers](https://img.shields.io/github/watchers/syssi/esphome-jk-bms)
+![JK RS485](https://github.com/txubelaxu/esphome-jk-bms/actions/workflows/rs485.yaml/badge.svg?branch=main)
+![Examples](https://github.com/txubelaxu/esphome-jk-bms/actions/workflows/examples.yaml/badge.svg?branch=main)
+![GitHub stars](https://img.shields.io/github/stars/txubelaxu/esphome-jk-bms)
+![GitHub forks](https://img.shields.io/github/forks/txubelaxu/esphome-jk-bms)
+![GitHub watchers](https://img.shields.io/github/watchers/txubelaxu/esphome-jk-bms)
 [!["Buy Me A Coffee"](https://img.shields.io/badge/buy%20me%20a%20coffee-donate-yellow.svg)](https://www.buymeacoffee.com/txubelaxu)
 
 ESPHome components to monitor Jikong Battery Management Systems (JK-BMS) via UART-TTL, BLE, and RS-485.
@@ -12,6 +13,7 @@ ESPHome components to monitor Jikong Battery Management Systems (JK-BMS) via UAR
 
 **NEW:** monitor your new JK-PBx BMSs via internal RS485 network using 1 only ESP. [Click here](https://github.com/txubelaxu/esphome-jk-bms/blob/main/components/jk_rs485_bms/README.md) for more info. Home Assistant dashboards inside as well.
 
+**Last Change:** faster readings (about once per second with a few BMSs), configurable polling times, every change of a setting is verified, and counters to check the bus. [See the options](components/jk_rs485_bms/README.md#options)
 **Last Change:** Added RCV Time and RFV Time as Read & Write
 **Last Change:** control your BMSs settings (Numbers): cell_smart_sleep_voltage, cell_undervoltage_protection, cell_undervoltage_protection_recovery, cell_overvoltage_protection, cell_overvoltage_protection_recovery, cell_balancing_trigger_voltage, cell_soc100_voltage, cell_soc0_voltage, cell_request_charge_voltage, cell_request_float_voltage, cell_power_off_voltage, cell_balancing_starting_voltage, max_charging_current, charging_overcurrent_protection_delay, charging_overcurrent_protection_recovery_delay, max_discharging_current, discharging_overcurrent_protection_delay, discharging_overcurrent_protection_recovery_delay, short_circuit_protection_delay, short_circuit_protection_recovery_delay, max_balancing_current, charging_overtemperature_protection, charging_overtemperature_protection_recovery, discharging_overtemperature_protection, discharging_overtemperature_protection_recovery, charging_lowtemperature_protection, charging_lowtemperature_protection_recovery, 
 mos_overtemperature_protection, mos_overtemperature_protection_recovery, cell_count_settings, battery_capacity_total_settings, precharging_time_from_discharge
@@ -38,7 +40,7 @@ Last: new parameters added and new dashboards
 + New information about device: vendorid, hardware_version, software_version, device_name, device_password
   So, if you lose your password of your jk bms you can recover using this.
 
-ESPHome component to control and monitor a Jikong Battery Management System (JK-BMS) via UART-TTL or BLE [Click here](https://github.com/txubelaxu/esphome-jk-bms/README_uart_ble.md) for more info.
+ESPHome component to control and monitor a Jikong Battery Management System (JK-BMS) via UART-TTL or BLE [Click here](README_uart_ble.md) for more info.
 
 
 Support

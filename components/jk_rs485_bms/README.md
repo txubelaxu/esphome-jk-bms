@@ -26,7 +26,7 @@ JK-PBx models with software version `>=14.0` are using the implemented protocol 
 
 ## Requirements
 
-* [ESPHome 2022.11.0 or higher] (https://github.com/esphome/esphome/releases).
+* A recent [ESPHome](https://github.com/esphome/esphome/releases). The examples are built automatically with 2026.12 or newer.
 * Generic ESP32 or ESP8266 board
 * SERIAL TTL to RS485 converter
 * Ethernet type cable (one side with RJ45, the other side 3 wires: A, B and GND)
@@ -108,10 +108,9 @@ Usable any of the two connectors:
 
 ## Installation
 
-just use the `esp32-example-jkpb-rs485.yaml` as proof of concept:
+Start from `esp32-S3-example-jkpb-rs485_0master_2slaves.yaml` (no master and 2 slaves, at the addresses 0x01 and 0x02). There are more examples in the main folder, for other boards and other numbers of BMSs.
 
-```
-bash
+```bash
 # Install esphome
 python3 -m pip install esphome
 
@@ -124,26 +123,99 @@ cat > secrets.yaml <<EOF
 wifi_ssid: MY_WIFI_SSID
 wifi_password: MY_WIFI_PASSWORD
 EOF
+```
 
-There is a example configuration (0 master and 2 slaves) that you can change to your needs:
-- esp32-S3-example-jkpb-rs485_0master_2slaves.yaml   <>  a config of 0 master and 2 slave  (total: 2 JK-PB BMSs)
+Edit the example: give each BMS a name and its address. If the example asks for more secrets, add them to `secrets.yaml`. Then validate the configuration, build it, upload it and see the log:
 
-
-# Configure every BMS you have in this yaml, assigning a name and the address of each one.
-
-
-
-## VALIDATE CODE + UPLOAD + LAUNCH + VIEW LOGS:
-
-# Validate the configuration, create a binary, upload it, and start logs
+```bash
 esphome run esp32-S3-example-jkpb-rs485_0master_2slaves.yaml
+```
 
-(previous example has 2 SLAVES at address 0x01 and at address 0x02).
+## Options
 
+```yaml
+uart:
+  - id: uart_0
+    baud_rate: 115200
+    rx_buffer_size: 512   # a JK answer has 308 bytes, the 256 of ESPHome are not enough
+    # ... pins
 
-## Known issues
+jk_rs485_sniffer:
+  - id: sniffer0
+    uart_id: uart_0
+    talk_pin: GPIO4
+    cell_info_interval: 5s
+    settings_interval: 10s
+    poll_interval: 750ms
+    bms_poll_gap: 2500ms
+    silence_after_answer: 100ms
 
-* ??
+jk_rs485_bms:
+  - id: bms0
+    jk_rs485_sniffer_id: sniffer0
+    rs485_address: 0x01
+    offline_timeout: 30s
+```
+
+`jk_rs485_sniffer`. These times are used when the ESP is the MASTER (mode 2). When a JK BMS is the master, it sets the pace:
+
+| Option | Default | Range | Meaning |
+|---|---|---|---|
+| `cell_info_interval` | `5s` | 1 to 30 s | How often each BMS is asked for its cells, current, SOC and alarms |
+| `settings_interval` | `10s` | 5 to 30 s | How often each BMS is asked for its settings |
+| `poll_interval` | `750ms` | 100 ms to 5 s | Shortest time between two requests, to any BMS |
+| `bms_poll_gap` | `2500ms` | 500 ms to 10 s | Shortest time between two requests to the same BMS |
+| `silence_after_answer` | `100ms` | 50 to 400 ms | Silence left on the bus after a complete answer. Raise it if requests stay unanswered |
+| `rx_timeout` | | | No longer used. Accepted so that old configurations stay valid |
+
+`jk_rs485_bms`:
+
+| Option | Default | Range | Meaning |
+|---|---|---|---|
+| `offline_timeout` | from `update_interval`, 30 s or more | 10 to 120 s | Time without valid data until the BMS counts as offline and its values become unknown |
+
+### Faster readings
+
+With the defaults, each BMS is read about every 5 seconds. To read a few BMSs about once per second:
+
+```yaml
+jk_rs485_sniffer:
+  - id: sniffer0
+    # ...
+    cell_info_interval: 1s
+    settings_interval: 30s
+    poll_interval: 100ms
+    bms_poll_gap: 500ms
+```
+
+This was measured with 2 BMSs (hw 14A, sw 14.26) and an ESP32-S3: a reading every 1.06 s, and 69,870 answers in 10 hours with none lost or damaged. All the BMSs share one bus, so with more of them each one is read less often. Other firmware versions have not been measured.
+
+Reading faster also means more data for Home Assistant to store. A `throttle_average` filter on the sensors that change all the time helps. Keep it shorter than `offline_timeout`.
+
+### Is the bus healthy?
+
+These counters start at 0 when the ESP starts. Damaged answers or unanswered requests that keep growing point to the cable, the A/B polarity, the GND or times that are too short.
+
+```yaml
+sensor:
+  - platform: template
+    name: "RS485 answers received"
+    accuracy_decimals: 0
+    update_interval: 10s
+    lambda: return id(sniffer0).get_frames_received();
+  - platform: template
+    name: "RS485 answers damaged"
+    accuracy_decimals: 0
+    update_interval: 10s
+    lambda: return id(sniffer0).get_frames_damaged();
+  - platform: template
+    name: "RS485 requests unanswered"
+    accuracy_decimals: 0
+    update_interval: 10s
+    lambda: return id(sniffer0).get_polls_unanswered();
+```
+
+For the changes you make to the settings there are also `get_writes_verified()`, `get_writes_retried()` and `get_writes_failed()`. Each change is read back from the BMS and sent again if it was lost.
 
 ## TO DO
 
@@ -160,9 +232,9 @@ A user of this project ([@dr3amr](https://github.com/dr3amr)) shared some [Home 
 
 If this component doesn't work out of the box for your device please update your configuration to enable the debug output of the UART component and increase the log level to the see outgoing and incoming serial traffic:
 
+```yaml
 logger:
   level: DEBUG
-
 ```
 
 ## MUCH MORE

@@ -6,6 +6,26 @@
 namespace esphome {
 namespace jk_modbus {
 
+namespace {
+// ESPHome 2026.11 removed the std::string-returning format_hex_pretty(). This
+// local helper keeps the same output ("AA.BB.CC (N)") on every ESPHome version.
+std::string jk_hex_dump(const uint8_t *data, size_t length) {
+  static const char HEX_CHARS[] = "0123456789ABCDEF";
+  if (data == nullptr || length == 0)
+    return "";
+  std::string out;
+  out.reserve(length * 3 + 8);
+  for (size_t i = 0; i < length; i++) {
+    if (i > 0)
+      out += '.';
+    out += HEX_CHARS[(data[i] >> 4) & 0x0F];
+    out += HEX_CHARS[data[i] & 0x0F];
+  }
+  out += " (" + std::to_string(length) + ")";
+  return out;
+}
+}  // namespace
+
 static const char *const TAG = "jk_modbus";
 
 static const uint8_t FUNCTION_WRITE_REGISTER = 0x02;
@@ -21,7 +41,7 @@ void JkModbus::loop() {
   const uint32_t now = millis();
   if (now - this->last_jk_modbus_byte_ > this->rx_timeout_) {
     ESP_LOGVV(TAG, "Buffer cleared due to timeout: %s",
-              format_hex_pretty(&this->rx_buffer_.front(), this->rx_buffer_.size()).c_str());
+              jk_hex_dump(&this->rx_buffer_.front(), this->rx_buffer_.size()).c_str());
     this->rx_buffer_.clear();
     this->last_jk_modbus_byte_ = now;
   }
@@ -33,7 +53,7 @@ void JkModbus::loop() {
       this->last_jk_modbus_byte_ = now;
     } else {
       ESP_LOGVV(TAG, "Buffer cleared due to reset: %s",
-                format_hex_pretty(&this->rx_buffer_.front(), this->rx_buffer_.size()).c_str());
+                jk_hex_dump(&this->rx_buffer_.front(), this->rx_buffer_.size()).c_str());
       this->rx_buffer_.clear();
     }
   }

@@ -75,13 +75,13 @@ binary_sensor:
 
 sensor:
   - platform: jk_bms
-    min_cell_voltage:
+    cell_voltage_min:
       name: "${name} min cell voltage"
-    max_cell_voltage:
+    cell_voltage_max:
       name: "${name} max cell voltage"
-    min_voltage_cell:
+    cell_voltage_min_cell_number:
       name: "${name} min voltage cell"
-    max_voltage_cell:
+    cell_voltage_max_cell_number:
       name: "${name} max voltage cell"
     delta_cell_voltage:
       name: "${name} delta cell voltage"

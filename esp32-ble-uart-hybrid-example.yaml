@@ -59,13 +59,14 @@ esp32_ble_tracker:
   on_ble_advertise:
     then:
       - lambda: |-
-          if (x.get_name().rfind("JK-", 0) == 0 || x.get_name().rfind("JK_", 0) == 0) {
+          if (x.get_name().find("JK-") == 0 || x.get_name().find("JK_") == 0) {
             ESP_LOGI("ble_adv", "New JK-BMS found");
             ESP_LOGI("ble_adv", "  Name: %s", x.get_name().c_str());
             ESP_LOGI("ble_adv", "  MAC address: %s", x.address_str().c_str());
             ESP_LOGD("ble_adv", "  Advertised service UUIDs:");
             for (auto uuid : x.get_service_uuids()) {
-              ESP_LOGD("ble_adv", "    - %s", uuid.to_string().c_str());
+              char uuid_text[40];
+              ESP_LOGD("ble_adv", "    - %s", uuid.to_str(uuid_text));
             }
           }
 
@@ -125,7 +126,7 @@ number:
       name: "${name} balance trigger voltage"
     balance_starting_voltage:
       name: "${name} balance starting voltage"
-    power_off_voltage:
+    cell_power_off_voltage:
       name: "${name} power off voltage"
     max_balance_current:
       name: "${name} max balance current"
@@ -133,13 +134,13 @@ number:
 sensor:
   - platform: jk_bms
     jk_bms_id: bms0
-    min_cell_voltage:
+    cell_voltage_min:
       name: "${name} min cell voltage"
-    max_cell_voltage:
+    cell_voltage_max:
       name: "${name} max cell voltage"
-    min_voltage_cell:
+    cell_voltage_min_cell_number:
       name: "${name} min voltage cell"
-    max_voltage_cell:
+    cell_voltage_max_cell_number:
       name: "${name} max voltage cell"
     delta_cell_voltage:
       name: "${name} delta cell voltage"

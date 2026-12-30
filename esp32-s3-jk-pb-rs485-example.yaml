@@ -1,0 +1,270 @@
+# Two JK-PB BMSs on their internal RS485 bus, with the ESP as master.
+# All the options and entities: components/jk_rs485_bms/README.md
+
+substitutions:
+  name: jk-pb-rs485
+  bms0: "${name} bms0"
+  bms1: "${name} bms1"
+  device_description: "Monitor and control two JK-PB BMSs via their internal RS485 bus"
+  external_components_source: github://syssi/esphome-jk-bms@main
+  tx_pin: GPIO17
+  rx_pin: GPIO18
+  talk_pin: GPIO4  # DE and RE of the RS485 transceiver
+
+esphome:
+  name: ${name}
+  comment: ${device_description}
+  min_version: "2026.9.0"
+  project:
+    name: "syssi.esphome-jk-bms"
+    version: 3.1.0
+
+esp32:
+  board: esp32-s3-devkitc-1
+  framework:
+    type: esp-idf
+
+external_components:
+  - source: ${external_components_source}
+    refresh: 0s
+    components: [jk_rs485_sniffer, jk_rs485_bms]
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  min_auth_mode: WPA2
+
+ota:
+  platform: esphome
+
+logger:
+  # DEBUG prints every frame and slows the bus down
+  level: INFO
+
+api:
+
+uart:
+  - id: uart_0
+    baud_rate: 115200
+    rx_buffer_size: 512
+    tx_pin: ${tx_pin}
+    rx_pin: ${rx_pin}
+
+jk_rs485_sniffer:
+  - id: sniffer0
+    uart_id: uart_0
+    talk_pin: ${talk_pin}
+    # Voltage, current, SOC and alarms between the complete answers
+    # live_interval: 500ms
+
+jk_rs485_bms:
+  - id: bms0
+    jk_rs485_sniffer_id: sniffer0
+    rs485_address: 0x01
+  - id: bms1
+    jk_rs485_sniffer_id: sniffer0
+    rs485_address: 0x02
+
+sensor:
+  - platform: jk_rs485_bms
+    jk_rs485_bms_id: bms0
+    battery_voltage:
+      name: "${bms0} battery voltage"
+    battery_current:
+      name: "${bms0} battery current"
+    battery_power:
+      name: "${bms0} battery power"
+    battery_capacity_state_of_charge:
+      name: "${bms0} battery capacity state of charge"
+    battery_capacity_remaining:
+      name: "${bms0} battery capacity remaining"
+    charging_cycles:
+      name: "${bms0} charging cycles"
+    cell_voltage_min:
+      name: "${bms0} cell voltage min"
+    cell_voltage_max:
+      name: "${bms0} cell voltage max"
+    cell_delta_voltage:
+      name: "${bms0} cell delta voltage"
+    temperature_powertube:
+      name: "${bms0} temperature powertube"
+    temperature_sensor_1:
+      name: "${bms0} temperature sensor 1"
+    temperature_sensor_2:
+      name: "${bms0} temperature sensor 2"
+    overcurrent_time_left:
+      name: "${bms0} overcurrent time left"
+    cell_voltage_01:
+      name: "${bms0} cell voltage 01"
+    cell_voltage_02:
+      name: "${bms0} cell voltage 02"
+    cell_voltage_03:
+      name: "${bms0} cell voltage 03"
+    cell_voltage_04:
+      name: "${bms0} cell voltage 04"
+    cell_voltage_05:
+      name: "${bms0} cell voltage 05"
+    cell_voltage_06:
+      name: "${bms0} cell voltage 06"
+    cell_voltage_07:
+      name: "${bms0} cell voltage 07"
+    cell_voltage_08:
+      name: "${bms0} cell voltage 08"
+    cell_voltage_09:
+      name: "${bms0} cell voltage 09"
+    cell_voltage_10:
+      name: "${bms0} cell voltage 10"
+    cell_voltage_11:
+      name: "${bms0} cell voltage 11"
+    cell_voltage_12:
+      name: "${bms0} cell voltage 12"
+    cell_voltage_13:
+      name: "${bms0} cell voltage 13"
+    cell_voltage_14:
+      name: "${bms0} cell voltage 14"
+    cell_voltage_15:
+      name: "${bms0} cell voltage 15"
+    cell_voltage_16:
+      name: "${bms0} cell voltage 16"
+  - platform: jk_rs485_bms
+    jk_rs485_bms_id: bms1
+    battery_voltage:
+      name: "${bms1} battery voltage"
+    battery_current:
+      name: "${bms1} battery current"
+    battery_power:
+      name: "${bms1} battery power"
+    battery_capacity_state_of_charge:
+      name: "${bms1} battery capacity state of charge"
+    battery_capacity_remaining:
+      name: "${bms1} battery capacity remaining"
+    charging_cycles:
+      name: "${bms1} charging cycles"
+    cell_voltage_min:
+      name: "${bms1} cell voltage min"
+    cell_voltage_max:
+      name: "${bms1} cell voltage max"
+    cell_delta_voltage:
+      name: "${bms1} cell delta voltage"
+    temperature_powertube:
+      name: "${bms1} temperature powertube"
+    temperature_sensor_1:
+      name: "${bms1} temperature sensor 1"
+    temperature_sensor_2:
+      name: "${bms1} temperature sensor 2"
+    overcurrent_time_left:
+      name: "${bms1} overcurrent time left"
+    cell_voltage_01:
+      name: "${bms1} cell voltage 01"
+    cell_voltage_02:
+      name: "${bms1} cell voltage 02"
+    cell_voltage_03:
+      name: "${bms1} cell voltage 03"
+    cell_voltage_04:
+      name: "${bms1} cell voltage 04"
+    cell_voltage_05:
+      name: "${bms1} cell voltage 05"
+    cell_voltage_06:
+      name: "${bms1} cell voltage 06"
+    cell_voltage_07:
+      name: "${bms1} cell voltage 07"
+    cell_voltage_08:
+      name: "${bms1} cell voltage 08"
+    cell_voltage_09:
+      name: "${bms1} cell voltage 09"
+    cell_voltage_10:
+      name: "${bms1} cell voltage 10"
+    cell_voltage_11:
+      name: "${bms1} cell voltage 11"
+    cell_voltage_12:
+      name: "${bms1} cell voltage 12"
+    cell_voltage_13:
+      name: "${bms1} cell voltage 13"
+    cell_voltage_14:
+      name: "${bms1} cell voltage 14"
+    cell_voltage_15:
+      name: "${bms1} cell voltage 15"
+    cell_voltage_16:
+      name: "${bms1} cell voltage 16"
+
+binary_sensor:
+  - platform: jk_rs485_bms
+    jk_rs485_bms_id: bms0
+    status_online:
+      name: "${bms0} status online"
+    status_charging:
+      name: "${bms0} status charging"
+    status_discharging:
+      name: "${bms0} status discharging"
+    status_balancing:
+      name: "${bms0} status balancing"
+    overcurrent_warning:
+      name: "${bms0} overcurrent warning"
+  - platform: jk_rs485_bms
+    jk_rs485_bms_id: bms1
+    status_online:
+      name: "${bms1} status online"
+    status_charging:
+      name: "${bms1} status charging"
+    status_discharging:
+      name: "${bms1} status discharging"
+    status_balancing:
+      name: "${bms1} status balancing"
+    overcurrent_warning:
+      name: "${bms1} overcurrent warning"
+
+text_sensor:
+  - platform: jk_rs485_bms
+    jk_rs485_bms_id: bms0
+    errors:
+      name: "${bms0} errors"
+    settings_changed:
+      name: "${bms0} settings changed"
+  - platform: jk_rs485_bms
+    jk_rs485_bms_id: bms1
+    errors:
+      name: "${bms1} errors"
+    settings_changed:
+      name: "${bms1} settings changed"
+    settings_different:
+      name: "${bms1} settings different"
+
+switch:
+  - platform: jk_rs485_bms
+    jk_rs485_bms_id: bms0
+    charging:
+      name: "${bms0} charging"
+    discharging:
+      name: "${bms0} discharging"
+    balancing:
+      name: "${bms0} balancing"
+  - platform: jk_rs485_bms
+    jk_rs485_bms_id: bms1
+    charging:
+      name: "${bms1} charging"
+    discharging:
+      name: "${bms1} discharging"
+    balancing:
+      name: "${bms1} balancing"
+
+number:
+  - platform: jk_rs485_bms
+    jk_rs485_bms_id: bms0
+    cell_request_charge_voltage:
+      name: "${bms0} cell request charge voltage"
+    cell_request_float_voltage:
+      name: "${bms0} cell request float voltage"
+    max_charging_current:
+      name: "${bms0} max charging current"
+    max_discharging_current:
+      name: "${bms0} max discharging current"
+  - platform: jk_rs485_bms
+    jk_rs485_bms_id: bms1
+    cell_request_charge_voltage:
+      name: "${bms1} cell request charge voltage"
+    cell_request_float_voltage:
+      name: "${bms1} cell request float voltage"
+    max_charging_current:
+      name: "${bms1} max charging current"
+    max_discharging_current:
+      name: "${bms1} max discharging current"

@@ -73,6 +73,10 @@ between them.
 * EK-24S10EB (NEEY 10A Smart Active Balancer), hw HW-1.1.5, sw SW-1.1.1, (reported by [@chipsi](https://github.com/syssi/esphome-jk-bms/discussions/487#discussioncomment-9013069))
 * EK-24S20EB (NEEY/EnerKey 20A Smart Active Balancer), hw HW-1.8.0, sw ZL-1.8.2, (reported by [@DominusPave](https://github.com/syssi/esphome-jk-bms/issues/1092))
 
+## JK-PB on the internal RS485 bus
+
+One ESP can read and control all the JK-PB BMSs joined by their RS485 bus, as master or listening to the BMS that is the master. See the [documentation of `jk_rs485_bms`](components/jk_rs485_bms/README.md) and `esp32-s3-jk-pb-rs485-example.yaml`.
+
 ## Requirements
 
 * [ESPHome 2026.1.0 or higher](https://github.com/esphome/esphome/releases).

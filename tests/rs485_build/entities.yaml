@@ -1,0 +1,75 @@
+# Smallest configuration that builds the JK RS485 components (used by the GitHub checks)
+esphome:
+  name: jk-rs485-build
+
+esp32:
+  board: esp32-s3-devkitc-1
+  framework:
+    type: esp-idf
+
+logger:
+  level: DEBUG
+
+external_components:
+  - source: ../../components
+    components: [jk_rs485_sniffer, jk_rs485_bms]
+
+uart:
+  id: uart_0
+  tx_pin: GPIO17
+  rx_pin: GPIO18
+  baud_rate: 115200
+
+jk_rs485_sniffer:
+  - id: sniffer0
+    uart_id: uart_0
+    live_interval: 500ms
+
+jk_rs485_bms:
+  - id: bms1
+    rs485_address: 0x01
+    jk_rs485_sniffer_id: sniffer0
+
+sensor:
+  - platform: jk_rs485_bms
+    jk_rs485_bms_id: bms1
+    battery_voltage:
+      name: battery voltage
+    overcurrent_time_left:
+      name: overcurrent time left
+    cell_extra_resistance_01:
+      name: cell extra resistance 01
+    cell_extra_resistance_max:
+      name: cell extra resistance max
+    cell_extra_resistance_max_cell_number:
+      name: cell extra resistance max cell number
+
+number:
+  - platform: jk_rs485_bms
+    jk_rs485_bms_id: bms1
+    cell_soc100_voltage:
+      name: cell soc100 voltage
+
+switch:
+  - platform: jk_rs485_bms
+    jk_rs485_bms_id: bms1
+    charging:
+      name: charging
+
+text_sensor:
+  - platform: jk_rs485_bms
+    jk_rs485_bms_id: bms1
+    settings_changed:
+      name: settings changed
+    settings_different:
+      name: settings different
+    errors:
+      name: errors
+    errors_bitmask_hex:
+      name: errors bitmask hex
+
+binary_sensor:
+  - platform: jk_rs485_bms
+    jk_rs485_bms_id: bms1
+    overcurrent_warning:
+      name: overcurrent warning

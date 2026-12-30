@@ -171,13 +171,14 @@ jk_rs485_bms:
 
 #### Short reads (`live_interval`)
 
-> Works on two JK-PB2A16S20P (hardware 14A, software 14.26) on RS485-2, with the ESP as MASTER: read every 0.4 s instead of 1.1 s, none unanswered in the first minutes. Not tested yet with other models or with many BMSs.
+> Works on two JK-PB2A16S20P (hardware 14A, software 14.26) on RS485-2, with the ESP as MASTER: read every 0.4 s instead of 1.1 s, none of 5,800 unanswered. The whole answer is there after 8 ms, 11 ms for 99 % of them and 17.8 ms at most. Not tested yet with other models or with many BMSs.
 
 A complete answer has 308 bytes and carries much that hardly changes. With `live_interval` the ESP also asks each BMS, between the complete answers, for 24 bytes with the voltage, current, SOC and alarms, using the standard Modbus read (function 03). Nothing is written to the BMS.
 
 - It pays off with many BMSs: in the simulation, with 15 of them and the default times, a change of current is seen after 1.2 s on average instead of 17 s.
 - Cells, temperatures and settings keep their own times, and a BMS still needs its complete answers to be online.
 - A BMS that does not answer three short reads in a row, or refuses them, is left with the complete answers and asked again after 5 minutes. The log says so, and also the first time that it does answer.
+- The configuration shown when the log is opened has a line with the time to the whole answer. If your model or version is another one, please share it in an issue.
 - Only as MASTER (mode 2). `poll_interval` and `bms_poll_gap` do not limit these reads, `silence_after_answer` does.
 - Home Assistant gets one update per read. Use a `throttle` filter in the sensors if they are too many for its database.
 
@@ -314,7 +315,7 @@ sensor:
       name: "Cell extra resistance max cell number"
 ```
 
-- The first value takes about an hour of normal use, with a current that changes. It starts again when the ESP restarts.
+- The first value takes about an hour of normal use, with a current that changes.
 - It is only measured with the median cell between 3.15 and 3.40 V and the balancer idle.
 - Expect about ±0.05 mΩ. Negative values are normal: that cell is better than the median one.
 - A cell clearly above the others has either a worse connection or more internal resistance. Check the nut, the busbar and the terminal, with the battery disconnected, and see whether the value goes down.

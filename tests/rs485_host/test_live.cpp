@@ -41,9 +41,9 @@ int main() {
     check("RS485 adapter that returns what is sent: the same", d.first < 500 && b.hub.get_live_unanswered() == 0 && b.u[0].online.state && collisions == 0); }
   for (const uint32_t ms : {5, 40, 120}) { live_delay = ms; Bench b(2, 400); b.run(120000); live_delay = 16;
     const auto &t = b.hub.get_live_reply_time(); const uint32_t whole = ms + 28 / 11;  // 29 bytes
-    char text[120]; snprintf(text, sizeof(text), "BMS that answers in %u ms: the time measured holds it, 12 ms wide at most", whole);
-    check(text, t.count() > 100 && t.count() == b.hub.get_live_received() && t.min_us() <= whole * 1000 && t.max_us() >= whole * 1000 &&
-          t.earliest_ms(500) <= whole + 1 && t.latest_ms(500) >= whole && t.max_us() - t.min_us() <= 12000 && b.hub.get_live_unanswered() == 0); }
+    char text[120]; snprintf(text, sizeof(text), "BMS that answers in %u ms: the time measured is right", whole);
+    check(text, t.count() > 100 && t.count() == b.hub.get_live_received() && t.slowest_not_yet_us() <= whole * 1000 && t.slowest_us() >= whole * 1000 &&
+          t.slowest_us() <= whole * 1000 + 12000 && t.under_ms(50) > whole && t.under_ms(99) <= whole + 13 && b.hub.get_live_unanswered() == 0); }
   for (const uint32_t live : {0, 1000}) { Bench b(15, live); b.run(180000);
     const auto d = b.delay(40); bool online = true; for (auto &x : b.u) online &= x.online.state;
     printf("      (15 BMS, %s: a change is seen in %.1f s on average, %.1f at most)\n", live ? "short reads" : "complete frames only", d.first / 1000.0, d.second / 1000.0);

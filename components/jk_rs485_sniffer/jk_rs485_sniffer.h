@@ -196,8 +196,6 @@ class JkRS485Sniffer : public uart::UARTDevice, public output::TalkPin, public C
   uint32_t live_sent_us_{0};     // micros() when the last short read had been sent
   uint32_t live_not_yet_us_{0};  // micros() when its answer was still not complete
   uint32_t read_us_{0};          // micros() of the last look at the bus
-  uint32_t last_reply_time_log_{0};
-  void log_reply_time_() const;
   HighFrequencyLoopRequester live_loop_;  // looks at the bus more often while an answer is awaited
   bool answered_{false};  // the last request got its whole answer, so nothing else is on its way
   uint8_t last_asked_{0xFF};

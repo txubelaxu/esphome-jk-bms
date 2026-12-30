@@ -82,7 +82,6 @@ static const uint32_t WRITE_VERIFY_TIMEOUT_MILLISECONDS = 30000;
 // The complete frames are read as always, so nothing is lost with a JK that does not support them.
 static const uint8_t LIVE_MAX_MISSES = 3;
 static const uint32_t LIVE_RETRY_MILLISECONDS = 300000;
-static const uint32_t REPLY_TIME_LOG_MILLISECONDS = 60000;
 static const size_t LIVE_ANSWER_SIZE = 3 + LIVE_BLOCK_SIZE + 2;
 static const size_t LIVE_REFUSAL_SIZE = 5;  // Modbus exception
 
@@ -875,10 +874,6 @@ bool JkRS485Sniffer::read_bus_() {
 // Reads the bus and, once it is silent, sends one frame at most
 void JkRS485Sniffer::loop() {
   this->expire_unverified_writes_();
-  if (this->live_reply_time_.count() > 0 && millis() - this->last_reply_time_log_ >= REPLY_TIME_LOG_MILLISECONDS) {
-    this->last_reply_time_log_ = millis();
-    this->log_reply_time_();
-  }
   if (this->read_bus_())
     return;
 
@@ -1126,14 +1121,6 @@ RxResult JkRS485Sniffer::manage_rx_buffer_() {
 }
 
 
-void JkRS485Sniffer::log_reply_time_() const {
-  const ReplyTime &t = this->live_reply_time_;
-  ESP_LOGI(TAG, "Short reads: %u answered, %u not. Time to the whole answer: half under %u-%u ms, 99%% under %u-%u ms, "
-           "fastest over %.1f ms, slowest %.1f-%.1f ms", (unsigned) t.count(), (unsigned) this->live_unanswered_,
-           (unsigned) t.earliest_ms(500), (unsigned) t.latest_ms(500), (unsigned) t.earliest_ms(990),
-           (unsigned) t.latest_ms(990), t.min_us() / 1000.0f, t.max_not_yet_us() / 1000.0f, t.max_us() / 1000.0f);
-}
-
 void JkRS485Sniffer::dump_config() {
   ESP_LOGCONFIG(TAG, "JkRS485Sniffer:");
   ESP_LOGCONFIG(TAG, "  Cell info every %u ms, settings every %u ms, polls every %u ms (same BMS: %u ms)",
@@ -1143,6 +1130,12 @@ void JkRS485Sniffer::dump_config() {
   if (this->live_interval_ > 0) {
     ESP_LOGCONFIG(TAG, "  Short reads every %u ms: %u received, %u unanswered", (unsigned) this->live_interval_,
                   (unsigned) this->live_received_, (unsigned) this->live_unanswered_);
+    const ReplyTime &times = this->live_reply_time_;
+    if (times.count() > 0) {
+      ESP_LOGCONFIG(TAG, "    Time to the whole answer: half under %u ms, 99%% under %u ms, slowest %.1f to %.1f ms",
+                    (unsigned) times.under_ms(50), (unsigned) times.under_ms(99), times.slowest_not_yet_us() / 1000.0f,
+                    times.slowest_us() / 1000.0f);
+    }
   }
   ESP_LOGCONFIG(TAG, "  RX frames OK: %u, checksum failures: %u", (unsigned) this->rx_frames_ok_,
                 (unsigned) this->rx_response_checksum_fail_);

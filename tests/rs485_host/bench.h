@@ -21,6 +21,7 @@ static std::deque<std::pair<uint32_t, uint8_t>> in_flight;
 static int collisions, live_polls, bad_requests, failures;
 static uint32_t last_end, shortest_pause;
 static bool echo, measure_connections;
+static uint32_t live_delay = 16;  // ms a BMS takes to start its answer to a short read
 
 static Bytes with_crc(Bytes b) {
   uint16_t c = 0xFFFF;
@@ -52,7 +53,7 @@ void bus_tx(const Bytes &f) {
     r = with_crc(r);
     if (b.live == CUT) r.resize(12);
     if (b.live == DAMAGED) r[5] ^= 0x40;
-    return answer(r, 16);
+    return answer(r, live_delay);
   }
   if (!bms.count(a) || !bms[a].alive || !bms[a].full) return;
   auto &b = bms[a];

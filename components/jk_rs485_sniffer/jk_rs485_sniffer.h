@@ -1,6 +1,7 @@
 #pragma once
 
 #include "discharge_relief.h"
+#include "reply_time.h"
 #include <deque>
 
 #include "esphome/core/component.h"
@@ -147,6 +148,7 @@ class JkRS485Sniffer : public uart::UARTDevice, public output::TalkPin, public C
   // The same for the short reads
   uint32_t get_live_received() const { return this->live_received_; }
   uint32_t get_live_unanswered() const { return this->live_unanswered_; }
+  const ReplyTime &get_live_reply_time() const { return this->live_reply_time_; }
   const std::string &get_last_failed_write() const { return this->last_failed_write_; }
 
  protected:
@@ -190,6 +192,13 @@ class JkRS485Sniffer : public uart::UARTDevice, public output::TalkPin, public C
   bool live_waiting_{false};     // its answer has not arrived yet
   uint32_t live_received_{0};
   uint32_t live_unanswered_{0};
+  ReplyTime live_reply_time_;
+  uint32_t live_sent_us_{0};     // micros() when the last short read had been sent
+  uint32_t live_not_yet_us_{0};  // micros() when its answer was still not complete
+  uint32_t read_us_{0};          // micros() of the last look at the bus
+  uint32_t last_reply_time_log_{0};
+  void log_reply_time_() const;
+  HighFrequencyLoopRequester live_loop_;  // looks at the bus more often while an answer is awaited
   bool answered_{false};  // the last request got its whole answer, so nothing else is on its way
   uint8_t last_asked_{0xFF};
   uint8_t poll_address_{0};

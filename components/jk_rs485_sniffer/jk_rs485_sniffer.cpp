@@ -82,6 +82,7 @@ static const uint32_t WRITE_VERIFY_TIMEOUT_MILLISECONDS = 30000;
 // The complete frames are read as always, so nothing is lost with a JK that does not support them.
 static const uint8_t LIVE_MAX_MISSES = 3;
 static const uint32_t LIVE_RETRY_MILLISECONDS = 300000;
+static const uint32_t REPLY_TIME_LOG_MILLISECONDS = 60000;
 static const size_t LIVE_ANSWER_SIZE = 3 + LIVE_BLOCK_SIZE + 2;
 static const size_t LIVE_REFUSAL_SIZE = 5;  // Modbus exception
 
@@ -698,6 +699,8 @@ bool JkRS485Sniffer::live_next_(uint32_t now) {
     this->live_address_ = address;
     node.last_live_sent = now;
     this->send_frame_(frame, sizeof(frame), address);
+    this->live_sent_us_ = this->live_not_yet_us_ = micros();
+    this->live_loop_.start();
     this->live_waiting_ = true;
     return true;
   }
@@ -707,6 +710,7 @@ bool JkRS485Sniffer::live_next_(uint32_t now) {
 void JkRS485Sniffer::live_missed_(uint8_t address, bool refused) {
   auto &node = this->rs485_network_node[address];
   this->live_waiting_ = false;
+  this->live_loop_.stop();
   this->live_unanswered_++;
   const bool already_paused = node.live_misses >= LIVE_MAX_MISSES;
   if (refused) {
@@ -744,6 +748,7 @@ bool JkRS485Sniffer::manage_live_answer_(size_t end, RxResult *result) {
     if (crc16_c(raw + i, length - 2) != ((uint16_t(raw[i + length - 2]) << 8) | raw[i + length - 1]))
       continue;
     this->live_waiting_ = false;
+    this->live_loop_.stop();
     this->answered_ = true;
     if (refusal) {
       this->discard_rx_(i);
@@ -757,6 +762,7 @@ bool JkRS485Sniffer::manage_live_answer_(size_t end, RxResult *result) {
     this->discard_rx_(i);
     this->consume_rx_(length);
     this->live_received_++;
+    this->live_reply_time_.add(this->live_not_yet_us_ - this->live_sent_us_, this->read_us_ - this->live_sent_us_);
     auto &node = this->rs485_network_node[address];
     node.live_misses = 0;
     if (!node.live_works) {
@@ -836,9 +842,13 @@ void JkRS485Sniffer::follow_real_master_(uint32_t now) {
 
 // Moves the received bytes to rx_buffer_ and processes them. Returns false when there was nothing to do.
 bool JkRS485Sniffer::read_bus_() {
+  const uint32_t before = micros();
   const size_t pending = this->available();
-  if (pending == 0 && !this->rx_pending_)
+  this->read_us_ = micros();
+  if (pending == 0 && !this->rx_pending_) {
+    this->live_not_yet_us_ = before;
     return false;
+  }
 
   if (pending > 0) {
     // What does not fit stays in the UART buffer until the next loop. There is always room:
@@ -858,12 +868,17 @@ bool JkRS485Sniffer::read_bus_() {
     result = this->manage_rx_buffer_();
   } while (result == RxResult::RX_CONTINUE);
   this->rx_pending_ = result == RxResult::RX_RESPONSE && !this->rx_buffer_.empty();
+  this->live_not_yet_us_ = before;
   return true;
 }
 
 // Reads the bus and, once it is silent, sends one frame at most
 void JkRS485Sniffer::loop() {
   this->expire_unverified_writes_();
+  if (this->live_reply_time_.count() > 0 && millis() - this->last_reply_time_log_ >= REPLY_TIME_LOG_MILLISECONDS) {
+    this->last_reply_time_log_ = millis();
+    this->log_reply_time_();
+  }
   if (this->read_bus_())
     return;
 
@@ -1110,6 +1125,14 @@ RxResult JkRS485Sniffer::manage_rx_buffer_() {
   return RxResult::RX_RESPONSE;
 }
 
+
+void JkRS485Sniffer::log_reply_time_() const {
+  const ReplyTime &t = this->live_reply_time_;
+  ESP_LOGI(TAG, "Short reads: %u answered, %u not. Time to the whole answer: half under %u-%u ms, 99%% under %u-%u ms, "
+           "fastest over %.1f ms, slowest %.1f-%.1f ms", (unsigned) t.count(), (unsigned) this->live_unanswered_,
+           (unsigned) t.earliest_ms(500), (unsigned) t.latest_ms(500), (unsigned) t.earliest_ms(990),
+           (unsigned) t.latest_ms(990), t.min_us() / 1000.0f, t.max_not_yet_us() / 1000.0f, t.max_us() / 1000.0f);
+}
 
 void JkRS485Sniffer::dump_config() {
   ESP_LOGCONFIG(TAG, "JkRS485Sniffer:");

@@ -35,6 +35,8 @@ extern std::deque<uint8_t> g_rx;
 namespace esphome {
 using std::to_string;
 inline uint32_t millis() { return g_now; }
+inline uint32_t micros() { return g_now * 1000; }
+struct HighFrequencyLoopRequester { bool on{false}; void start() { on = true; } void stop() { on = false; } };
 inline void delayMicroseconds(uint32_t us) { g_blocked_us += us; }
 namespace setup_priority { static const float DATA = 600, BUS = 1000; }
 struct GPIOPin { void setup() {} void digital_write(bool) {} };

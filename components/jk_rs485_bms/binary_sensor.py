@@ -35,12 +35,12 @@ from .const import (
     CONF_ALARM_PLCMODULEANOMALY,
     CONF_ALARM_TEMPERATURESENSORANOMALY,
     CONF_ALARM_WIRERES,
-    CONF_STATUS_BALANCING,
-    CONF_STATUS_CHARGING,
-    CONF_STATUS_DISCHARGING,
-    CONF_STATUS_HEATING,
-    CONF_STATUS_ONLINE,
-    CONF_STATUS_PRECHARGING,
+    CONF_BALANCING,
+    CONF_CHARGING,
+    CONF_DISCHARGING,
+    CONF_HEATING,
+    CONF_ONLINE_STATUS,
+    CONF_PRECHARGING,
 )
 
 DEPENDENCIES = ["jk_rs485_bms"]
@@ -78,12 +78,12 @@ CONF_OVERCURRENT_WARNING = "overcurrent_warning"
 
 BINARY_SENSORS = [
     CONF_OVERCURRENT_WARNING,
-    CONF_STATUS_PRECHARGING,
-    CONF_STATUS_CHARGING,
-    CONF_STATUS_DISCHARGING,
-    CONF_STATUS_BALANCING,
-    CONF_STATUS_ONLINE,
-    CONF_STATUS_HEATING,
+    CONF_PRECHARGING,
+    CONF_CHARGING,
+    CONF_DISCHARGING,
+    CONF_BALANCING,
+    CONF_ONLINE_STATUS,
+    CONF_HEATING,
     CONF_ALARM_WIRERES,
     CONF_ALARM_MOSOTP,
     CONF_ALARM_CELLQUANTITY,
@@ -116,21 +116,31 @@ BINARY_SENSORS = [
     CONF_ALARM_BATTEMPSENSOR5ABSENT,
 ]
 
+# Names of the setters of the hub that differ from the option
+HUB_NAMES = {
+    CONF_BALANCING: "status_balancing",
+    CONF_PRECHARGING: "status_precharging",
+    CONF_CHARGING: "status_charging",
+    CONF_DISCHARGING: "status_discharging",
+    CONF_HEATING: "status_heating",
+    CONF_ONLINE_STATUS: "status_online",
+}
+
 CONFIG_SCHEMA = JK_RS485_BMS_COMPONENT_SCHEMA.extend(
     {
-        cv.Optional(CONF_STATUS_PRECHARGING): binary_sensor.binary_sensor_schema(
+        cv.Optional(CONF_PRECHARGING): binary_sensor.binary_sensor_schema(
             icon=ICON_CHARGING
         ),
-        cv.Optional(CONF_STATUS_CHARGING): binary_sensor.binary_sensor_schema(
+        cv.Optional(CONF_CHARGING): binary_sensor.binary_sensor_schema(
             icon=ICON_CHARGING
         ),
-        cv.Optional(CONF_STATUS_DISCHARGING): binary_sensor.binary_sensor_schema(
+        cv.Optional(CONF_DISCHARGING): binary_sensor.binary_sensor_schema(
             icon=ICON_DISCHARGING
         ),
-        cv.Optional(CONF_STATUS_BALANCING): binary_sensor.binary_sensor_schema(
+        cv.Optional(CONF_BALANCING): binary_sensor.binary_sensor_schema(
             icon=ICON_BALANCING
         ),
-        cv.Optional(CONF_STATUS_HEATING): binary_sensor.binary_sensor_schema(
+        cv.Optional(CONF_HEATING): binary_sensor.binary_sensor_schema(
             icon=ICON_HEATING
         ),
         cv.Optional(CONF_ALARM_WIRERES): binary_sensor.binary_sensor_schema(
@@ -226,7 +236,7 @@ CONFIG_SCHEMA = JK_RS485_BMS_COMPONENT_SCHEMA.extend(
         cv.Optional(CONF_OVERCURRENT_WARNING): binary_sensor.binary_sensor_schema(
             icon="mdi:timer-alert", device_class="problem"
         ),
-        cv.Optional(CONF_STATUS_ONLINE): binary_sensor.binary_sensor_schema(
+        cv.Optional(CONF_ONLINE_STATUS): binary_sensor.binary_sensor_schema(
             device_class=DEVICE_CLASS_CONNECTIVITY,
             entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
         ),
@@ -241,4 +251,4 @@ async def to_code(config):
             conf = config[key]
             sens = cg.new_Pvariable(conf[CONF_ID])
             await binary_sensor.register_binary_sensor(sens, conf)
-            cg.add(getattr(hub, f"set_{key}_binary_sensor")(sens))
+            cg.add(getattr(hub, f"set_{HUB_NAMES.get(key, key)}_binary_sensor")(sens))

@@ -1,13 +1,7 @@
-"""Constants for the jk bms ble component."""
+"""Constants for the jk_rs485_bms component."""
 
-CONF_STATUS_BALANCING = "status_balancing"
-CONF_STATUS_ONLINE = "status_online"
-CONF_STATUS_PRECHARGING = "status_precharging"
-CONF_STATUS_CHARGING = "status_charging"
-CONF_STATUS_DISCHARGING = "status_discharging"
-CONF_STATUS_HEATING = "status_heating"
-
-
+CONF_ONLINE_STATUS = "online_status"
+CONF_BALANCER = "balancer"
 CONF_BALANCING = "balancing"
 CONF_PRECHARGING = "precharging"
 CONF_CHARGING = "charging"
@@ -23,9 +17,8 @@ CONF_TIMED_STORED_DATA = "timed_stored_data"
 CONF_EMERGENCY = "emergency"
 CONF_DISABLE_TEMPERATURE_SENSORS = "disable_temperature_sensors"
 CONF_DISPLAY_ALWAYS_ON = "display_always_on"
-CONF_SMART_SLEEP_ON = "smart_sleep_on"
-CONF_SMART_SLEEP_TIME = "smart_sleep_time"
-CONF_TIMED_STORED_DATA = "timed_stored_data"
+CONF_SMART_SLEEP = "smart_sleep"
+CONF_SMART_SLEEP_DELAY = "smart_sleep_delay"
 CONF_DISABLE_PCL_MODULE = "disable_pcl_module"
 
 CONF_ALARM_WIRERES = "alarm_wireres"

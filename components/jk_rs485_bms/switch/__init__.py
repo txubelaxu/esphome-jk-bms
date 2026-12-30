@@ -5,7 +5,7 @@ from esphome.const import CONF_ID
 
 from .. import CONF_JK_RS485_BMS_ID, JK_RS485_BMS_COMPONENT_SCHEMA, jk_rs485_bms_ns
 from ..const import (
-    CONF_BALANCING,
+    CONF_BALANCER,
     CONF_CHARGING,
     CONF_CHARGING_FLOAT_MODE,
     CONF_DISABLE_PCL_MODULE,
@@ -17,7 +17,7 @@ from ..const import (
     CONF_HEATING,
     CONF_PORT_SELECTION,
     CONF_PRECHARGING,
-    CONF_SMART_SLEEP_ON,
+    CONF_SMART_SLEEP,
     CONF_SPECIAL_CHARGER,
     CONF_TIMED_STORED_DATA,
 )
@@ -45,7 +45,7 @@ SWITCHES = {
         0x10,
         0x04,
     ],  # 02.10.10.78.00.02.   04.  00.00.00.00.37.A9
-    CONF_BALANCING: [
+    CONF_BALANCER: [
         0x0078,
         0x10,
         0x04,
@@ -64,7 +64,7 @@ SWITCHES = {
         0x02,
     ],  # 02.10.11.14.00.01.   02.  02.10.   B0.19.   ON   0000 0010 0001 0000
     CONF_SPECIAL_CHARGER: [0x0014, 0x11, 0x02],  # SMART SLEEP ON
-    CONF_SMART_SLEEP_ON: [
+    CONF_SMART_SLEEP: [
         0x0014,
         0x11,
         0x02,
@@ -84,6 +84,12 @@ JkRS485BmsSwitch = jk_rs485_bms_ns.class_(
     "JkRS485BmsSwitch", switch.Switch, cg.Component
 )
 
+# Names of the setters of the hub that differ from the option
+HUB_NAMES = {
+    CONF_BALANCER: "balancing",
+    CONF_SMART_SLEEP: "smart_sleep_on",
+}
+
 CONFIG_SCHEMA = JK_RS485_BMS_COMPONENT_SCHEMA.extend(
     {
         cv.Optional(CONF_PRECHARGING): switch.switch_schema(
@@ -95,7 +101,7 @@ CONFIG_SCHEMA = JK_RS485_BMS_COMPONENT_SCHEMA.extend(
         cv.Optional(CONF_DISCHARGING): switch.switch_schema(
             JkRS485BmsSwitch, icon=ICON_DISCHARGING
         ).extend(cv.COMPONENT_SCHEMA),
-        cv.Optional(CONF_BALANCING): switch.switch_schema(
+        cv.Optional(CONF_BALANCER): switch.switch_schema(
             JkRS485BmsSwitch, icon=ICON_BALANCING
         ).extend(cv.COMPONENT_SCHEMA),
         cv.Optional(CONF_EMERGENCY): switch.switch_schema(
@@ -110,7 +116,7 @@ CONFIG_SCHEMA = JK_RS485_BMS_COMPONENT_SCHEMA.extend(
         cv.Optional(CONF_DISPLAY_ALWAYS_ON): switch.switch_schema(
             JkRS485BmsSwitch, icon=ICON_DISPLAY_ALWAYS_ON
         ).extend(cv.COMPONENT_SCHEMA),
-        cv.Optional(CONF_SMART_SLEEP_ON): switch.switch_schema(
+        cv.Optional(CONF_SMART_SLEEP): switch.switch_schema(
             JkRS485BmsSwitch, icon=ICON_SMART_SLEEP_ON
         ).extend(cv.COMPONENT_SCHEMA),
         cv.Optional(CONF_TIMED_STORED_DATA): switch.switch_schema(
@@ -143,7 +149,7 @@ async def to_code(config):
             var = cg.new_Pvariable(conf[CONF_ID])
             await cg.register_component(var, conf)
             await switch.register_switch(var, conf)
-            cg.add(getattr(hub, f"set_{key}_switch")(var))
+            cg.add(getattr(hub, f"set_{HUB_NAMES.get(key, key)}_switch")(var))
             cg.add(var.set_parent(hub))
             cg.add(var.set_register_address(param_config[0]))
             cg.add(var.set_third_element_of_frame(param_config[1]))

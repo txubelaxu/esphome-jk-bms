@@ -148,8 +148,8 @@ To change several of them, start with the one that leaves room for the rest. If 
 ```yaml
 number:
   - platform: jk_rs485_bms
-    battery_capacity_total_settings:
-      name: "battery capacity"
+    total_battery_capacity:
+      name: "total battery capacity"
       allow_write: true
 ```
 
@@ -198,19 +198,19 @@ It does not change the charge itself, unless the charger follows the voltages re
 
 ### Is a cell badly connected?
 
-`cell_resistance_XX` comes from the BMS and is the resistance of the thin balance wires. It says nothing about the busbars. `cell_extra_resistance_XX` does: it is how much more resistance each cell shows than the median cell of the bank, in mΩ, worked out from how the voltages move when the current changes.
+`cell_resistance_X` comes from the BMS and is the resistance of the thin balance wires. It says nothing about the busbars. `cell_extra_resistance_X` does: it is how much more resistance each cell shows than the median cell of the bank, in mΩ, worked out from how the voltages move when the current changes.
 
 ```yaml
 sensor:
   - platform: jk_rs485_bms
     jk_rs485_bms_id: bms1
-    cell_extra_resistance_01:
-      name: "Cell extra resistance 01"
+    cell_extra_resistance_1:
+      name: "Cell extra resistance 1"
     # ... up to 32
-    cell_extra_resistance_max:
-      name: "Cell extra resistance max"
-    cell_extra_resistance_max_cell_number:
-      name: "Cell extra resistance max cell number"
+    max_cell_extra_resistance:
+      name: "Max cell extra resistance"
+    max_extra_resistance_cell:
+      name: "Max extra resistance cell"
 ```
 
 - The first value takes about an hour of normal use, with a current that changes. It is saved, see above.

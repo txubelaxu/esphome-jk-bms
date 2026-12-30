@@ -36,55 +36,51 @@ UNIT_SECONDS = "s"
 UNIT_HOURS = "h"
 UNIT_AMPERE_HOURS = "Ah"
 
-CONF_CELL_SMART_SLEEP_VOLTAGE = "cell_smart_sleep_voltage"
-CONF_CELL_UNDERVOLTAGE_PROTECTION = "cell_undervoltage_protection"
-CONF_CELL_UNDERVOLTAGE_PROTECTION_RECOVERY = "cell_undervoltage_protection_recovery"
-CONF_CELL_OVERVOLTAGE_PROTECTION = "cell_overvoltage_protection"
-CONF_CELL_OVERVOLTAGE_PROTECTION_RECOVERY = "cell_overvoltage_protection_recovery"
-CONF_CELL_BALANCING_TRIGGER_VOLTAGE = "cell_balancing_trigger_voltage"
+CONF_SMART_SLEEP_VOLTAGE = "smart_sleep_voltage"
+CONF_CELL_VOLTAGE_UNDERVOLTAGE_PROTECTION = "cell_voltage_undervoltage_protection"
+CONF_CELL_VOLTAGE_UNDERVOLTAGE_RECOVERY = "cell_voltage_undervoltage_recovery"
+CONF_CELL_VOLTAGE_OVERVOLTAGE_PROTECTION = "cell_voltage_overvoltage_protection"
+CONF_CELL_VOLTAGE_OVERVOLTAGE_RECOVERY = "cell_voltage_overvoltage_recovery"
+CONF_BALANCE_TRIGGER_VOLTAGE = "balance_trigger_voltage"
 CONF_CELL_SOC100_VOLTAGE = "cell_soc100_voltage"
 CONF_CELL_SOC0_VOLTAGE = "cell_soc0_voltage"
 CONF_CELL_REQUEST_CHARGE_VOLTAGE = "cell_request_charge_voltage"
 CONF_CELL_REQUEST_FLOAT_VOLTAGE = "cell_request_float_voltage"
-CONF_CELL_POWER_OFF_VOLTAGE = "cell_power_off_voltage"
-CONF_CELL_BALANCING_STARTING_VOLTAGE = "cell_balancing_starting_voltage"
-
-CONF_MAX_CHARGING_CURRENT = "max_charging_current"
-CONF_CHARGING_OVERCURRENT_PROTECTION_DELAY = "charging_overcurrent_protection_delay"
-CONF_CHARGING_OVERCURRENT_PROTECTION_RECOVERY_DELAY = (
-    "charging_overcurrent_protection_recovery_delay"
+CONF_POWER_OFF_VOLTAGE = "power_off_voltage"
+CONF_BALANCING_START_VOLTAGE = "balancing_start_voltage"
+CONF_MAX_CHARGE_CURRENT = "max_charge_current"
+CONF_CHARGE_OVERCURRENT_PROTECTION_DELAY = "charge_overcurrent_protection_delay"
+CONF_CHARGE_OVERCURRENT_PROTECTION_RECOVERY_TIME = (
+    "charge_overcurrent_protection_recovery_time"
 )
-CONF_MAX_DISCHARGING_CURRENT = "max_discharging_current"
-CONF_DISCHARGING_OVERCURRENT_PROTECTION_DELAY = (
-    "discharging_overcurrent_protection_delay"
-)
-CONF_DISCHARGING_OVERCURRENT_PROTECTION_RECOVERY_DELAY = (
-    "discharging_overcurrent_protection_recovery_delay"
+CONF_MAX_DISCHARGE_CURRENT = "max_discharge_current"
+CONF_DISCHARGE_OVERCURRENT_PROTECTION_DELAY = "discharge_overcurrent_protection_delay"
+CONF_DISCHARGE_OVERCURRENT_PROTECTION_RECOVERY_TIME = (
+    "discharge_overcurrent_protection_recovery_time"
 )
 CONF_SHORT_CIRCUIT_PROTECTION_DELAY = "short_circuit_protection_delay"
-CONF_SHORT_CIRCUIT_PROTECTION_RECOVERY_DELAY = "short_circuit_protection_recovery_delay"
-CONF_MAX_BALANCING_CURRENT = "max_balancing_current"
-
-CONF_CHARGING_OVERTEMPERATURE_PROTECTION = "charging_overtemperature_protection"
-CONF_CHARGING_OVERTEMPERATURE_PROTECTION_RECOVERY = (
-    "charging_overtemperature_protection_recovery"
+CONF_SHORT_CIRCUIT_PROTECTION_RECOVERY_TIME = "short_circuit_protection_recovery_time"
+CONF_MAX_BALANCE_CURRENT = "max_balance_current"
+CONF_CHARGE_OVERTEMPERATURE_PROTECTION = "charge_overtemperature_protection"
+CONF_CHARGE_OVERTEMPERATURE_PROTECTION_RECOVERY = (
+    "charge_overtemperature_protection_recovery"
 )
-CONF_DISCHARGING_OVERTEMPERATURE_PROTECTION = "discharging_overtemperature_protection"
-CONF_DISCHARGING_OVERTEMPERATURE_PROTECTION_RECOVERY = (
-    "discharging_overtemperature_protection_recovery"
+CONF_DISCHARGE_OVERTEMPERATURE_PROTECTION = "discharge_overtemperature_protection"
+CONF_DISCHARGE_OVERTEMPERATURE_PROTECTION_RECOVERY = (
+    "discharge_overtemperature_protection_recovery"
 )
-CONF_CHARGING_LOWTEMPERATURE_PROTECTION = "charging_lowtemperature_protection"
-CONF_CHARGING_LOWTEMPERATURE_PROTECTION_RECOVERY = (
-    "charging_lowtemperature_protection_recovery"
+CONF_CHARGE_UNDERTEMPERATURE_PROTECTION = "charge_undertemperature_protection"
+CONF_CHARGE_UNDERTEMPERATURE_PROTECTION_RECOVERY = (
+    "charge_undertemperature_protection_recovery"
 )
-CONF_MOS_OVERTEMPERATURE_PROTECTION = "mos_overtemperature_protection"
-CONF_MOS_OVERTEMPERATURE_PROTECTION_RECOVERY = "mos_overtemperature_protection_recovery"
-
-CONF_CELL_COUNT_SETTINGS = "cell_count_settings"
-CONF_BATTERY_CAPACITY_TOTAL_SETTINGS = "battery_capacity_total_settings"
+CONF_MOSFET_OVERTEMPERATURE_PROTECTION = "mosfet_overtemperature_protection"
+CONF_MOSFET_OVERTEMPERATURE_PROTECTION_RECOVERY = (
+    "mosfet_overtemperature_protection_recovery"
+)
+CONF_CELL_COUNT = "cell_count"
+CONF_TOTAL_BATTERY_CAPACITY = "total_battery_capacity"
 CONF_ALLOW_WRITE = "allow_write"
-CONF_PRECHARGING_TIME_FROM_DISCHARGE = "precharging_time_from_discharge"
-
+CONF_DISCHARGE_PRECHARGE_TIME = "discharge_precharge_time"
 CONF_CELL_REQUEST_CHARGE_VOLTAGE_TIME = "cell_request_charge_voltage_time"
 CONF_CELL_REQUEST_FLOAT_VOLTAGE_TIME = "cell_request_float_voltage_time"
 
@@ -155,30 +151,30 @@ ICON_LOW_TEMPERATURE = "mdi:snowflake"
 
 NUMBERS = {
     # JK04, JK02, JK02_32S, factor                          address  3th   L        E^  type (0:uint|1:int)
-    CONF_CELL_SMART_SLEEP_VOLTAGE: [0x0000, 0x10, 0x04, 3, 0],
-    CONF_CELL_UNDERVOLTAGE_PROTECTION: [0x0004, 0x10, 0x04, 3, 0],
-    CONF_CELL_UNDERVOLTAGE_PROTECTION_RECOVERY: [0x0008, 0x10, 0x04, 3, 0],
-    CONF_CELL_OVERVOLTAGE_PROTECTION: [0x000C, 0x10, 0x04, 3, 0],
-    CONF_CELL_OVERVOLTAGE_PROTECTION_RECOVERY: [0x0010, 0x10, 0x04, 3, 0],
-    CONF_CELL_BALANCING_TRIGGER_VOLTAGE: [0x0014, 0x10, 0x04, 3, 0],
+    CONF_SMART_SLEEP_VOLTAGE: [0x0000, 0x10, 0x04, 3, 0],
+    CONF_CELL_VOLTAGE_UNDERVOLTAGE_PROTECTION: [0x0004, 0x10, 0x04, 3, 0],
+    CONF_CELL_VOLTAGE_UNDERVOLTAGE_RECOVERY: [0x0008, 0x10, 0x04, 3, 0],
+    CONF_CELL_VOLTAGE_OVERVOLTAGE_PROTECTION: [0x000C, 0x10, 0x04, 3, 0],
+    CONF_CELL_VOLTAGE_OVERVOLTAGE_RECOVERY: [0x0010, 0x10, 0x04, 3, 0],
+    CONF_BALANCE_TRIGGER_VOLTAGE: [0x0014, 0x10, 0x04, 3, 0],
     CONF_CELL_SOC100_VOLTAGE: [0x0018, 0x10, 0x04, 3, 0],
     CONF_CELL_SOC0_VOLTAGE: [0x001C, 0x10, 0x04, 3, 0],
     CONF_CELL_REQUEST_CHARGE_VOLTAGE: [0x0020, 0x10, 0x04, 3, 0],
     CONF_CELL_REQUEST_FLOAT_VOLTAGE: [0x0024, 0x10, 0x04, 3, 0],
-    CONF_CELL_POWER_OFF_VOLTAGE: [0x0028, 0x10, 0x04, 3, 0],
-    CONF_CELL_BALANCING_STARTING_VOLTAGE: [
+    CONF_POWER_OFF_VOLTAGE: [0x0028, 0x10, 0x04, 3, 0],
+    CONF_BALANCING_START_VOLTAGE: [
         0x0084,
         0x10,
         0x04,
         3,
         0,
     ],  # 02.10.10.84.00.02.04.00.00.0D.70.3D.CC.
-    CONF_MAX_CHARGING_CURRENT: [0x002C, 0x10, 0x04, 3, 0],
-    CONF_CHARGING_OVERCURRENT_PROTECTION_DELAY: [0x0030, 0x10, 0x04, 0, 0],
-    CONF_CHARGING_OVERCURRENT_PROTECTION_RECOVERY_DELAY: [0x0034, 0x10, 0x04, 0, 0],
-    CONF_MAX_DISCHARGING_CURRENT: [0x0038, 0x10, 0x04, 3, 0],
-    CONF_DISCHARGING_OVERCURRENT_PROTECTION_DELAY: [0x003C, 0x10, 0x04, 0, 0],
-    CONF_DISCHARGING_OVERCURRENT_PROTECTION_RECOVERY_DELAY: [0x0040, 0x10, 0x04, 0, 0],
+    CONF_MAX_CHARGE_CURRENT: [0x002C, 0x10, 0x04, 3, 0],
+    CONF_CHARGE_OVERCURRENT_PROTECTION_DELAY: [0x0030, 0x10, 0x04, 0, 0],
+    CONF_CHARGE_OVERCURRENT_PROTECTION_RECOVERY_TIME: [0x0034, 0x10, 0x04, 0, 0],
+    CONF_MAX_DISCHARGE_CURRENT: [0x0038, 0x10, 0x04, 3, 0],
+    CONF_DISCHARGE_OVERCURRENT_PROTECTION_DELAY: [0x003C, 0x10, 0x04, 0, 0],
+    CONF_DISCHARGE_OVERCURRENT_PROTECTION_RECOVERY_TIME: [0x0040, 0x10, 0x04, 0, 0],
     CONF_SHORT_CIRCUIT_PROTECTION_DELAY: [
         0x0080,
         0x10,
@@ -186,23 +182,23 @@ NUMBERS = {
         0,
         0,
     ],  # us in the register map, not scaled
-    CONF_SHORT_CIRCUIT_PROTECTION_RECOVERY_DELAY: [0x0044, 0x10, 0x04, 0, 0],
-    CONF_MAX_BALANCING_CURRENT: [0x0048, 0x10, 0x04, 3, 0],
-    CONF_CHARGING_OVERTEMPERATURE_PROTECTION: [0x004C, 0x10, 0x04, 1, 1],
-    CONF_CHARGING_OVERTEMPERATURE_PROTECTION_RECOVERY: [0x0050, 0x10, 0x04, 1, 1],
-    CONF_DISCHARGING_OVERTEMPERATURE_PROTECTION: [0x0054, 0x10, 0x04, 1, 1],
-    CONF_DISCHARGING_OVERTEMPERATURE_PROTECTION_RECOVERY: [0x0058, 0x10, 0x04, 1, 1],
-    CONF_CHARGING_LOWTEMPERATURE_PROTECTION: [0x005C, 0x10, 0x04, 1, 1],
-    CONF_CHARGING_LOWTEMPERATURE_PROTECTION_RECOVERY: [0x0060, 0x10, 0x04, 1, 1],
-    CONF_MOS_OVERTEMPERATURE_PROTECTION: [0x0064, 0x10, 0x04, 1, 1],
-    CONF_MOS_OVERTEMPERATURE_PROTECTION_RECOVERY: [0x0068, 0x10, 0x04, 1, 1],
-    CONF_CELL_COUNT_SETTINGS: [0x006C, 0x10, 0x04, 0, 0],
-    CONF_BATTERY_CAPACITY_TOTAL_SETTINGS: [0x007C, 0x10, 0x04, 3, 0],
+    CONF_SHORT_CIRCUIT_PROTECTION_RECOVERY_TIME: [0x0044, 0x10, 0x04, 0, 0],
+    CONF_MAX_BALANCE_CURRENT: [0x0048, 0x10, 0x04, 3, 0],
+    CONF_CHARGE_OVERTEMPERATURE_PROTECTION: [0x004C, 0x10, 0x04, 1, 1],
+    CONF_CHARGE_OVERTEMPERATURE_PROTECTION_RECOVERY: [0x0050, 0x10, 0x04, 1, 1],
+    CONF_DISCHARGE_OVERTEMPERATURE_PROTECTION: [0x0054, 0x10, 0x04, 1, 1],
+    CONF_DISCHARGE_OVERTEMPERATURE_PROTECTION_RECOVERY: [0x0058, 0x10, 0x04, 1, 1],
+    CONF_CHARGE_UNDERTEMPERATURE_PROTECTION: [0x005C, 0x10, 0x04, 1, 1],
+    CONF_CHARGE_UNDERTEMPERATURE_PROTECTION_RECOVERY: [0x0060, 0x10, 0x04, 1, 1],
+    CONF_MOSFET_OVERTEMPERATURE_PROTECTION: [0x0064, 0x10, 0x04, 1, 1],
+    CONF_MOSFET_OVERTEMPERATURE_PROTECTION_RECOVERY: [0x0068, 0x10, 0x04, 1, 1],
+    CONF_CELL_COUNT: [0x006C, 0x10, 0x04, 0, 0],
+    CONF_TOTAL_BATTERY_CAPACITY: [0x007C, 0x10, 0x04, 3, 0],
     # Absolute Modbus address = 0x1000 (block base) + 0x010C = 0x110C, so the high
     # byte (third_element_of_frame) must be 0x11, not 0x10 - confirmed against the
     # manufacturer's register map (docs/register_map_1029228503.pdf), block 0x1000,
     # offset 0x010C "TIMProdischarge".
-    CONF_PRECHARGING_TIME_FROM_DISCHARGE: [
+    CONF_DISCHARGE_PRECHARGE_TIME: [
         0x010C,
         0x11,
         0x04,
@@ -243,9 +239,40 @@ JK_RS485_NUMBER_SCHEMA = (
     .extend(cv.COMPONENT_SCHEMA)
 )
 
+# Names of the setters of the hub that differ from the option
+HUB_NAMES = {
+    CONF_SMART_SLEEP_VOLTAGE: "cell_smart_sleep_voltage",
+    CONF_CELL_VOLTAGE_UNDERVOLTAGE_PROTECTION: "cell_undervoltage_protection",
+    CONF_CELL_VOLTAGE_UNDERVOLTAGE_RECOVERY: "cell_undervoltage_protection_recovery",
+    CONF_CELL_VOLTAGE_OVERVOLTAGE_PROTECTION: "cell_overvoltage_protection",
+    CONF_CELL_VOLTAGE_OVERVOLTAGE_RECOVERY: "cell_overvoltage_protection_recovery",
+    CONF_BALANCE_TRIGGER_VOLTAGE: "cell_balancing_trigger_voltage",
+    CONF_POWER_OFF_VOLTAGE: "cell_power_off_voltage",
+    CONF_BALANCING_START_VOLTAGE: "cell_balancing_starting_voltage",
+    CONF_MAX_CHARGE_CURRENT: "max_charging_current",
+    CONF_MAX_DISCHARGE_CURRENT: "max_discharging_current",
+    CONF_MAX_BALANCE_CURRENT: "max_balancing_current",
+    CONF_SHORT_CIRCUIT_PROTECTION_RECOVERY_TIME: "short_circuit_protection_recovery_delay",
+    CONF_CELL_COUNT: "cell_count_settings",
+    CONF_TOTAL_BATTERY_CAPACITY: "battery_capacity_total_settings",
+    CONF_DISCHARGE_PRECHARGE_TIME: "precharging_time_from_discharge",
+    CONF_CHARGE_OVERCURRENT_PROTECTION_DELAY: "charging_overcurrent_protection_delay",
+    CONF_CHARGE_OVERCURRENT_PROTECTION_RECOVERY_TIME: "charging_overcurrent_protection_recovery_delay",
+    CONF_CHARGE_OVERTEMPERATURE_PROTECTION: "charging_overtemperature_protection",
+    CONF_CHARGE_OVERTEMPERATURE_PROTECTION_RECOVERY: "charging_overtemperature_protection_recovery",
+    CONF_DISCHARGE_OVERCURRENT_PROTECTION_DELAY: "discharging_overcurrent_protection_delay",
+    CONF_DISCHARGE_OVERCURRENT_PROTECTION_RECOVERY_TIME: "discharging_overcurrent_protection_recovery_delay",
+    CONF_DISCHARGE_OVERTEMPERATURE_PROTECTION: "discharging_overtemperature_protection",
+    CONF_DISCHARGE_OVERTEMPERATURE_PROTECTION_RECOVERY: "discharging_overtemperature_protection_recovery",
+    CONF_CHARGE_UNDERTEMPERATURE_PROTECTION: "charging_lowtemperature_protection",
+    CONF_MOSFET_OVERTEMPERATURE_PROTECTION: "mos_overtemperature_protection",
+    CONF_CHARGE_UNDERTEMPERATURE_PROTECTION_RECOVERY: "charging_lowtemperature_protection_recovery",
+    CONF_MOSFET_OVERTEMPERATURE_PROTECTION_RECOVERY: "mos_overtemperature_protection_recovery",
+}
+
 CONFIG_SCHEMA = JK_RS485_BMS_COMPONENT_SCHEMA.extend(
     {
-        cv.Optional(CONF_CELL_SMART_SLEEP_VOLTAGE): JK_RS485_NUMBER_SCHEMA.extend(
+        cv.Optional(CONF_SMART_SLEEP_VOLTAGE): JK_RS485_NUMBER_SCHEMA.extend(
             {
                 cv.Optional(
                     CONF_UNIT_OF_MEASUREMENT, default=UNIT_VOLT
@@ -262,22 +289,8 @@ CONFIG_SCHEMA = JK_RS485_BMS_COMPONENT_SCHEMA.extend(
                 ): cv.string_strict,
             }
         ),
-        cv.Optional(CONF_CELL_UNDERVOLTAGE_PROTECTION): JK_RS485_NUMBER_SCHEMA.extend(
-            {
-                cv.Optional(
-                    CONF_UNIT_OF_MEASUREMENT, default=UNIT_VOLT
-                ): cv.string_strict,
-                cv.Optional(CONF_ICON, default=ICON_EMPTY): cv.icon,
-                cv.Optional(CONF_MIN_VALUE, default=1.2): cv.float_,
-                cv.Optional(CONF_MAX_VALUE, default=4.350): cv.float_,
-                cv.Optional(CONF_STEP, default=0.001): cv.float_,
-                cv.Optional(
-                    CONF_DEVICE_CLASS, default=DEVICE_CLASS_VOLTAGE
-                ): cv.string_strict,
-            }
-        ),
         cv.Optional(
-            CONF_CELL_UNDERVOLTAGE_PROTECTION_RECOVERY
+            CONF_CELL_VOLTAGE_UNDERVOLTAGE_PROTECTION
         ): JK_RS485_NUMBER_SCHEMA.extend(
             {
                 cv.Optional(
@@ -292,22 +305,8 @@ CONFIG_SCHEMA = JK_RS485_BMS_COMPONENT_SCHEMA.extend(
                 ): cv.string_strict,
             }
         ),
-        cv.Optional(CONF_CELL_OVERVOLTAGE_PROTECTION): JK_RS485_NUMBER_SCHEMA.extend(
-            {
-                cv.Optional(
-                    CONF_UNIT_OF_MEASUREMENT, default=UNIT_VOLT
-                ): cv.string_strict,
-                cv.Optional(CONF_ICON, default=ICON_EMPTY): cv.icon,
-                cv.Optional(CONF_MIN_VALUE, default=1.2): cv.float_,
-                cv.Optional(CONF_MAX_VALUE, default=4.350): cv.float_,
-                cv.Optional(CONF_STEP, default=0.001): cv.float_,
-                cv.Optional(
-                    CONF_DEVICE_CLASS, default=DEVICE_CLASS_VOLTAGE
-                ): cv.string_strict,
-            }
-        ),
         cv.Optional(
-            CONF_CELL_OVERVOLTAGE_PROTECTION_RECOVERY
+            CONF_CELL_VOLTAGE_UNDERVOLTAGE_RECOVERY
         ): JK_RS485_NUMBER_SCHEMA.extend(
             {
                 cv.Optional(
@@ -322,7 +321,39 @@ CONFIG_SCHEMA = JK_RS485_BMS_COMPONENT_SCHEMA.extend(
                 ): cv.string_strict,
             }
         ),
-        cv.Optional(CONF_CELL_BALANCING_TRIGGER_VOLTAGE): JK_RS485_NUMBER_SCHEMA.extend(
+        cv.Optional(
+            CONF_CELL_VOLTAGE_OVERVOLTAGE_PROTECTION
+        ): JK_RS485_NUMBER_SCHEMA.extend(
+            {
+                cv.Optional(
+                    CONF_UNIT_OF_MEASUREMENT, default=UNIT_VOLT
+                ): cv.string_strict,
+                cv.Optional(CONF_ICON, default=ICON_EMPTY): cv.icon,
+                cv.Optional(CONF_MIN_VALUE, default=1.2): cv.float_,
+                cv.Optional(CONF_MAX_VALUE, default=4.350): cv.float_,
+                cv.Optional(CONF_STEP, default=0.001): cv.float_,
+                cv.Optional(
+                    CONF_DEVICE_CLASS, default=DEVICE_CLASS_VOLTAGE
+                ): cv.string_strict,
+            }
+        ),
+        cv.Optional(
+            CONF_CELL_VOLTAGE_OVERVOLTAGE_RECOVERY
+        ): JK_RS485_NUMBER_SCHEMA.extend(
+            {
+                cv.Optional(
+                    CONF_UNIT_OF_MEASUREMENT, default=UNIT_VOLT
+                ): cv.string_strict,
+                cv.Optional(CONF_ICON, default=ICON_EMPTY): cv.icon,
+                cv.Optional(CONF_MIN_VALUE, default=1.2): cv.float_,
+                cv.Optional(CONF_MAX_VALUE, default=4.350): cv.float_,
+                cv.Optional(CONF_STEP, default=0.001): cv.float_,
+                cv.Optional(
+                    CONF_DEVICE_CLASS, default=DEVICE_CLASS_VOLTAGE
+                ): cv.string_strict,
+            }
+        ),
+        cv.Optional(CONF_BALANCE_TRIGGER_VOLTAGE): JK_RS485_NUMBER_SCHEMA.extend(
             {
                 cv.Optional(
                     CONF_UNIT_OF_MEASUREMENT, default=UNIT_VOLT
@@ -392,7 +423,7 @@ CONFIG_SCHEMA = JK_RS485_BMS_COMPONENT_SCHEMA.extend(
                 ): cv.string_strict,
             }
         ),
-        cv.Optional(CONF_CELL_POWER_OFF_VOLTAGE): JK_RS485_NUMBER_SCHEMA.extend(
+        cv.Optional(CONF_POWER_OFF_VOLTAGE): JK_RS485_NUMBER_SCHEMA.extend(
             {
                 cv.Optional(
                     CONF_UNIT_OF_MEASUREMENT, default=UNIT_VOLT
@@ -406,9 +437,7 @@ CONFIG_SCHEMA = JK_RS485_BMS_COMPONENT_SCHEMA.extend(
                 ): cv.string_strict,
             }
         ),
-        cv.Optional(
-            CONF_CELL_BALANCING_STARTING_VOLTAGE
-        ): JK_RS485_NUMBER_SCHEMA.extend(
+        cv.Optional(CONF_BALANCING_START_VOLTAGE): JK_RS485_NUMBER_SCHEMA.extend(
             {
                 cv.Optional(
                     CONF_UNIT_OF_MEASUREMENT, default=UNIT_VOLT
@@ -422,7 +451,7 @@ CONFIG_SCHEMA = JK_RS485_BMS_COMPONENT_SCHEMA.extend(
                 ): cv.string_strict,
             }
         ),
-        cv.Optional(CONF_MAX_CHARGING_CURRENT): JK_RS485_NUMBER_SCHEMA.extend(
+        cv.Optional(CONF_MAX_CHARGE_CURRENT): JK_RS485_NUMBER_SCHEMA.extend(
             {
                 cv.Optional(
                     CONF_UNIT_OF_MEASUREMENT, default=UNIT_AMPERE
@@ -434,7 +463,7 @@ CONFIG_SCHEMA = JK_RS485_BMS_COMPONENT_SCHEMA.extend(
             }
         ),
         cv.Optional(
-            CONF_CHARGING_OVERCURRENT_PROTECTION_DELAY
+            CONF_CHARGE_OVERCURRENT_PROTECTION_DELAY
         ): JK_RS485_NUMBER_SCHEMA.extend(
             {
                 cv.Optional(
@@ -447,7 +476,7 @@ CONFIG_SCHEMA = JK_RS485_BMS_COMPONENT_SCHEMA.extend(
             }
         ),
         cv.Optional(
-            CONF_CHARGING_OVERCURRENT_PROTECTION_RECOVERY_DELAY
+            CONF_CHARGE_OVERCURRENT_PROTECTION_RECOVERY_TIME
         ): JK_RS485_NUMBER_SCHEMA.extend(
             {
                 cv.Optional(
@@ -459,7 +488,7 @@ CONFIG_SCHEMA = JK_RS485_BMS_COMPONENT_SCHEMA.extend(
                 cv.Optional(CONF_STEP, default=1): cv.float_,
             }
         ),
-        cv.Optional(CONF_MAX_DISCHARGING_CURRENT): JK_RS485_NUMBER_SCHEMA.extend(
+        cv.Optional(CONF_MAX_DISCHARGE_CURRENT): JK_RS485_NUMBER_SCHEMA.extend(
             {
                 cv.Optional(
                     CONF_UNIT_OF_MEASUREMENT, default=UNIT_AMPERE
@@ -471,7 +500,7 @@ CONFIG_SCHEMA = JK_RS485_BMS_COMPONENT_SCHEMA.extend(
             }
         ),
         cv.Optional(
-            CONF_DISCHARGING_OVERCURRENT_PROTECTION_DELAY
+            CONF_DISCHARGE_OVERCURRENT_PROTECTION_DELAY
         ): JK_RS485_NUMBER_SCHEMA.extend(
             {
                 cv.Optional(
@@ -484,7 +513,7 @@ CONFIG_SCHEMA = JK_RS485_BMS_COMPONENT_SCHEMA.extend(
             }
         ),
         cv.Optional(
-            CONF_DISCHARGING_OVERCURRENT_PROTECTION_RECOVERY_DELAY
+            CONF_DISCHARGE_OVERCURRENT_PROTECTION_RECOVERY_TIME
         ): JK_RS485_NUMBER_SCHEMA.extend(
             {
                 cv.Optional(
@@ -508,7 +537,7 @@ CONFIG_SCHEMA = JK_RS485_BMS_COMPONENT_SCHEMA.extend(
             }
         ),
         cv.Optional(
-            CONF_SHORT_CIRCUIT_PROTECTION_RECOVERY_DELAY
+            CONF_SHORT_CIRCUIT_PROTECTION_RECOVERY_TIME
         ): JK_RS485_NUMBER_SCHEMA.extend(
             {
                 cv.Optional(
@@ -520,7 +549,7 @@ CONFIG_SCHEMA = JK_RS485_BMS_COMPONENT_SCHEMA.extend(
                 cv.Optional(CONF_STEP, default=1): cv.float_,
             }
         ),
-        cv.Optional(CONF_MAX_BALANCING_CURRENT): JK_RS485_NUMBER_SCHEMA.extend(
+        cv.Optional(CONF_MAX_BALANCE_CURRENT): JK_RS485_NUMBER_SCHEMA.extend(
             {
                 cv.Optional(
                     CONF_UNIT_OF_MEASUREMENT, default=UNIT_AMPERE
@@ -532,7 +561,7 @@ CONFIG_SCHEMA = JK_RS485_BMS_COMPONENT_SCHEMA.extend(
             }
         ),
         cv.Optional(
-            CONF_CHARGING_OVERTEMPERATURE_PROTECTION
+            CONF_CHARGE_OVERTEMPERATURE_PROTECTION
         ): JK_RS485_NUMBER_SCHEMA.extend(
             {
                 cv.Optional(
@@ -545,7 +574,7 @@ CONFIG_SCHEMA = JK_RS485_BMS_COMPONENT_SCHEMA.extend(
             }
         ),
         cv.Optional(
-            CONF_CHARGING_OVERTEMPERATURE_PROTECTION_RECOVERY
+            CONF_CHARGE_OVERTEMPERATURE_PROTECTION_RECOVERY
         ): JK_RS485_NUMBER_SCHEMA.extend(
             {
                 cv.Optional(
@@ -558,7 +587,7 @@ CONFIG_SCHEMA = JK_RS485_BMS_COMPONENT_SCHEMA.extend(
             }
         ),
         cv.Optional(
-            CONF_DISCHARGING_OVERTEMPERATURE_PROTECTION
+            CONF_DISCHARGE_OVERTEMPERATURE_PROTECTION
         ): JK_RS485_NUMBER_SCHEMA.extend(
             {
                 cv.Optional(
@@ -571,7 +600,7 @@ CONFIG_SCHEMA = JK_RS485_BMS_COMPONENT_SCHEMA.extend(
             }
         ),
         cv.Optional(
-            CONF_DISCHARGING_OVERTEMPERATURE_PROTECTION_RECOVERY
+            CONF_DISCHARGE_OVERTEMPERATURE_PROTECTION_RECOVERY
         ): JK_RS485_NUMBER_SCHEMA.extend(
             {
                 cv.Optional(
@@ -584,7 +613,7 @@ CONFIG_SCHEMA = JK_RS485_BMS_COMPONENT_SCHEMA.extend(
             }
         ),
         cv.Optional(
-            CONF_CHARGING_LOWTEMPERATURE_PROTECTION
+            CONF_CHARGE_UNDERTEMPERATURE_PROTECTION
         ): JK_RS485_NUMBER_SCHEMA.extend(
             {
                 cv.Optional(
@@ -597,7 +626,7 @@ CONFIG_SCHEMA = JK_RS485_BMS_COMPONENT_SCHEMA.extend(
             }
         ),
         cv.Optional(
-            CONF_CHARGING_LOWTEMPERATURE_PROTECTION_RECOVERY
+            CONF_CHARGE_UNDERTEMPERATURE_PROTECTION_RECOVERY
         ): JK_RS485_NUMBER_SCHEMA.extend(
             {
                 cv.Optional(
@@ -609,19 +638,8 @@ CONFIG_SCHEMA = JK_RS485_BMS_COMPONENT_SCHEMA.extend(
                 cv.Optional(CONF_STEP, default=0.1): cv.float_,
             }
         ),
-        cv.Optional(CONF_MOS_OVERTEMPERATURE_PROTECTION): JK_RS485_NUMBER_SCHEMA.extend(
-            {
-                cv.Optional(
-                    CONF_UNIT_OF_MEASUREMENT, default=UNIT_CELSIUS
-                ): cv.string_strict,
-                cv.Optional(CONF_ICON, default=ICON_HIGH_TEMPERATURE): cv.icon,
-                cv.Optional(CONF_MIN_VALUE, default=0): cv.float_,
-                cv.Optional(CONF_MAX_VALUE, default=200): cv.float_,
-                cv.Optional(CONF_STEP, default=0.1): cv.float_,
-            }
-        ),
         cv.Optional(
-            CONF_MOS_OVERTEMPERATURE_PROTECTION_RECOVERY
+            CONF_MOSFET_OVERTEMPERATURE_PROTECTION
         ): JK_RS485_NUMBER_SCHEMA.extend(
             {
                 cv.Optional(
@@ -633,7 +651,20 @@ CONFIG_SCHEMA = JK_RS485_BMS_COMPONENT_SCHEMA.extend(
                 cv.Optional(CONF_STEP, default=0.1): cv.float_,
             }
         ),
-        cv.Optional(CONF_CELL_COUNT_SETTINGS): JK_RS485_NUMBER_SCHEMA.extend(
+        cv.Optional(
+            CONF_MOSFET_OVERTEMPERATURE_PROTECTION_RECOVERY
+        ): JK_RS485_NUMBER_SCHEMA.extend(
+            {
+                cv.Optional(
+                    CONF_UNIT_OF_MEASUREMENT, default=UNIT_CELSIUS
+                ): cv.string_strict,
+                cv.Optional(CONF_ICON, default=ICON_HIGH_TEMPERATURE): cv.icon,
+                cv.Optional(CONF_MIN_VALUE, default=0): cv.float_,
+                cv.Optional(CONF_MAX_VALUE, default=200): cv.float_,
+                cv.Optional(CONF_STEP, default=0.1): cv.float_,
+            }
+        ),
+        cv.Optional(CONF_CELL_COUNT): JK_RS485_NUMBER_SCHEMA.extend(
             {
                 cv.Optional(
                     CONF_UNIT_OF_MEASUREMENT, default=UNIT_EMPTY
@@ -644,9 +675,7 @@ CONFIG_SCHEMA = JK_RS485_BMS_COMPONENT_SCHEMA.extend(
                 cv.Optional(CONF_STEP, default=1): cv.float_,
             }
         ),
-        cv.Optional(
-            CONF_BATTERY_CAPACITY_TOTAL_SETTINGS
-        ): JK_RS485_NUMBER_SCHEMA.extend(
+        cv.Optional(CONF_TOTAL_BATTERY_CAPACITY): JK_RS485_NUMBER_SCHEMA.extend(
             {
                 cv.Optional(
                     CONF_UNIT_OF_MEASUREMENT, default=UNIT_AMPERE_HOURS
@@ -661,9 +690,7 @@ CONFIG_SCHEMA = JK_RS485_BMS_COMPONENT_SCHEMA.extend(
                 cv.Optional(CONF_STEP, default=0.001): cv.float_,
             }
         ),
-        cv.Optional(
-            CONF_PRECHARGING_TIME_FROM_DISCHARGE
-        ): JK_RS485_NUMBER_SCHEMA.extend(
+        cv.Optional(CONF_DISCHARGE_PRECHARGE_TIME): JK_RS485_NUMBER_SCHEMA.extend(
             {
                 cv.Optional(
                     CONF_UNIT_OF_MEASUREMENT, default=UNIT_SECONDS
@@ -738,7 +765,7 @@ async def to_code(config):
                 max_value=conf[CONF_MAX_VALUE],
                 step=conf[CONF_STEP],
             )
-            cg.add(getattr(hub, f"set_{key}_number")(var))
+            cg.add(getattr(hub, f"set_{HUB_NAMES.get(key, key)}_number")(var))
             cg.add(var.set_parent(hub))
             cg.add(var.set_register_address(param_config[0]))
             cg.add(var.set_third_element_of_frame(param_config[1]))

@@ -148,6 +148,7 @@ class JkRS485Sniffer : public uart::UARTDevice, public output::TalkPin, public C
   // The same for the short reads
   uint32_t get_live_received() const { return this->live_received_; }
   uint32_t get_live_unanswered() const { return this->live_unanswered_; }
+  void report_incident(const JkRS485SnifferDevice *origin);
   const ReplyTime &get_live_reply_time() const { return this->live_reply_time_; }
   const std::string &get_last_failed_write() const { return this->last_failed_write_; }
 
@@ -297,6 +298,8 @@ class JkRS485SnifferDevice {
   // Short read: the LIVE_BLOCK_SIZE bytes from register LIVE_BLOCK_ADDRESS, big endian
   virtual void on_live_data(const uint8_t *data) {}
   virtual uint8_t get_address() const { return 0xFF; }
+  // Something worth recording happened in another BMS
+  virtual void on_incident_elsewhere() {}
   // A write to this register is confirmed by the settings that the BMS reports
   virtual void on_write_verified(uint16_t reg) {}
   // Seconds over its discharge limit, discharge current and limit (A). False when not known

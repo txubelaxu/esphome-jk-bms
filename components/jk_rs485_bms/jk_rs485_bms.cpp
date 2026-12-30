@@ -1,9 +1,11 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <ctime>
 #include <string>
 #include "jk_rs485_bms.h"
 #include "jk_alarms.h"
+#include "esphome/core/time.h"
 
 namespace esphome {
 namespace jk_rs485_bms {
@@ -148,6 +150,8 @@ static const uint32_t CELL_EXTRA_RESISTANCE_SAVE_MS = 6 * 3600 * 1000;
 
 static const float MAX_PLAUSIBLE_BATTERY_VOLTAGE = 200.0f;
 static const float MAX_PLAUSIBLE_CURRENT = 2000.0f;
+// "GPS disconneted" and "Modify PWD. in time" say nothing about the battery
+static const uint32_t ALARMS_NOT_RECORDED = 1u << 18 | 1u << 19;
 static const float MAX_PLAUSIBLE_CELL_VOLTAGE = 6.0f;
 
 static const uint8_t MAX_NO_RESPONSE_COUNT = 10;
@@ -617,6 +621,158 @@ void JkRS485Bms::watch_overcurrent_(float current) {
   }
 }
 
+// Every reading of a BMS that is online, with the cells and switches of its last complete frame
+void JkRS485Bms::record_sample_(float voltage, float current, uint8_t soc) {
+  if (this->incidents_ == nullptr || !this->online_)
+    return;
+  IncidentRecorder::Sample sample{};
+  sample.alarms = this->errors_bitmask_;
+  sample.current = std::lround(std::max(-3000.0f, std::min(3000.0f, current)) * 10);
+  sample.voltage = std::lround(voltage * 100);
+  sample.cell_max = this->cell_max_mv_;
+  sample.cell_min = this->cell_min_mv_;
+  sample.soc = soc;
+  sample.switches = this->switches_;
+  const uint32_t alarms_before = this->incidents_->record().alarms;
+  this->incidents_->add(millis(), sample);
+
+  uint16_t reasons = 0;
+  bool other_alarm = false;
+  if (this->overcurrent_warning_) {
+    reasons |= IncidentRecorder::OVERCURRENT;
+    if (this->overcurrent_left_ <= 5)
+      reasons |= IncidentRecorder::CUT_OFF_NEAR;
+  }
+  if (this->incident_known_) {
+    const uint32_t alarms = this->errors_bitmask_ & ~this->incident_alarms_ & ~ALARMS_NOT_RECORDED;
+    if (alarms != 0)
+      reasons |= IncidentRecorder::ALARM;
+    other_alarm = (alarms & ~alarms_before) != 0;
+    const uint8_t opened = this->incident_switches_ & ~this->switches_;
+    if (opened & 1)
+      reasons |= IncidentRecorder::CHARGE_OFF;
+    if (opened & 2)
+      reasons |= IncidentRecorder::DISCHARGE_OFF;
+  }
+  this->incident_known_ = true;
+  this->incident_alarms_ = this->errors_bitmask_;
+  this->incident_switches_ = this->switches_;
+  if (reasons != 0)
+    this->incident_(reasons, other_alarm);
+}
+
+void JkRS485Bms::incident_(uint16_t reasons, bool other_alarm) {
+  if (this->incidents_ == nullptr || this->incidents_->record().count == 0)
+    return;
+  const int64_t epoch = ::time(nullptr);
+  const bool first = !this->incidents_->recording();
+  if (!this->incidents_->trigger(millis(), reasons, epoch > 1700000000 ? epoch : 0, other_alarm))
+    return;
+  this->save_incident_();
+  // The same moment in the other batteries: a cut-off of one of them moves its load to the rest
+  if (first && !(reasons & IncidentRecorder::OTHER_BMS))
+    this->parent_->report_incident(this);
+}
+
+void JkRS485Bms::save_incident_() {
+  const auto &record = this->incidents_->record();
+  this->incident_prefs_[record.number % INCIDENTS].save(&record);
+  // ESPHome would write it to the flash up to a minute later, and the power may be about to go
+  global_preferences->sync();
+  this->publish_incident_(record);
+}
+
+void JkRS485Bms::publish_incident_(const IncidentRecorder::Record &record) {
+  static const char *const NAMES[] = {"overcurrent", "about to cut off", nullptr, "discharge off", "charge off",
+                                      "no answer", "incident in another BMS", "asked for"};
+  std::string text = "unknown time";
+  if (record.epoch != 0) {
+    char when[24];
+    if (ESPTime::from_epoch_local(record.epoch).strftime(when, sizeof(when), "%Y-%m-%d %H:%M:%S") > 0)
+      text = when;
+  }
+  const char *separator = ": ";
+  for (uint8_t bit = 0; bit < 8; bit++) {
+    if (((record.reasons >> bit) & 1) && NAMES[bit] != nullptr) {
+      text += separator;
+      text += NAMES[bit];
+      separator = ", ";
+    }
+  }
+  const uint32_t alarms = record.alarms & ~ALARMS_NOT_RECORDED;
+  if (alarms != 0) {
+    text += separator;
+    text += "alarm " + jk_alarms::alarms_to_string(alarms);
+  }
+  int16_t current = 0;
+  uint16_t voltage = 0xFFFF, cell_max = 0, cell_min = 0xFFFF;
+  for (uint16_t i = 0; i < record.count; i++) {
+    const auto &sample = record.at(i);
+    if (std::abs(sample.current) > std::abs(current))
+      current = sample.current;
+    voltage = std::min(voltage, sample.voltage);
+    cell_max = std::max(cell_max, sample.cell_max);
+    if (sample.cell_min > 0)
+      cell_min = std::min(cell_min, sample.cell_min);
+  }
+  char numbers[96];
+  snprintf(numbers, sizeof(numbers), ". Peak %.1f A, lowest %.2f V, cells %.3f to %.3f V", current / 10.0f,
+           voltage / 100.0f, cell_min == 0xFFFF ? NAN : cell_min / 1000.0f, cell_max / 1000.0f);
+  if (text.size() + strlen(numbers) > 255)  // the most that Home Assistant takes
+    text = text.substr(0, 252 - strlen(numbers)) + "...";
+  text += numbers;
+  ESP_LOGW(TAG, "BMS address %02X, incident %u: %s", this->address_, (unsigned) record.number, text.c_str());
+  this->publish_state_(this->last_incident_text_sensor_, text);
+}
+
+void JkRS485Bms::log_incidents() {
+  if (this->incidents_ == nullptr)
+    return;
+  const uint32_t last = this->incidents_->record().number;
+  if (last == 0) {
+    ESP_LOGI(TAG, "BMS address %02X: no incidents", this->address_);
+    return;
+  }
+  this->incident_to_log_.reset(new IncidentRecorder::Record());  // NOLINT(cppcoreguidelines-owning-memory)
+  this->incident_number_to_log_ = last >= INCIDENTS ? last - INCIDENTS + 1 : 1;
+  this->incident_line_to_log_ = 0;
+}
+
+void JkRS485Bms::loop() {
+  if (this->incidents_ == nullptr)
+    return;
+  if (this->incidents_->finished(millis()))
+    this->save_incident_();
+  if (this->incident_to_log_ == nullptr)
+    return;
+  // One line per loop, a whole incident at once would not fit in the log
+  auto &record = *this->incident_to_log_;
+  const uint32_t number = this->incident_number_to_log_;
+  if (this->incident_line_to_log_ == 0) {
+    if (this->incident_prefs_[number % INCIDENTS].load(&record) && record.valid() && record.number == number) {
+      ESP_LOGI(TAG, "BMS address %02X, incident %u, epoch %lld, reasons 0x%02X", this->address_, (unsigned) number,
+               (long long) record.epoch, (unsigned) record.reasons);
+      ESP_LOGI(TAG, "incident;s;A;V;cell max;cell min;SOC;charge;discharge;alarms");
+    } else {
+      record.count = 0;
+    }
+  }
+  if (this->incident_line_to_log_ < record.count) {
+    const auto &sample = record.at(this->incident_line_to_log_++);
+    ESP_LOGI(TAG, "%02X-%u;%.1f;%.1f;%.2f;%.3f;%.3f;%u;%u;%u;0x%08X", this->address_, (unsigned) number,
+             record.seconds(sample), sample.current / 10.0f, sample.voltage / 100.0f, sample.cell_max / 1000.0f,
+             sample.cell_min / 1000.0f, (unsigned) sample.soc, (unsigned) (sample.switches & 1),
+             (unsigned) (sample.switches >> 1 & 1), (unsigned) sample.alarms);
+    return;
+  }
+  this->incident_line_to_log_ = 0;
+  if (number >= this->incidents_->record().number) {
+    this->incident_to_log_.reset();
+  } else {
+    this->incident_number_to_log_++;
+  }
+}
+
 void JkRS485Bms::on_write_verified(uint16_t reg) {
   if (reg >= 0x1000 && reg <= 0x1084) {
     this->settings_accepted_[(reg - 0x1000) / 4] = true;
@@ -739,6 +895,7 @@ void JkRS485Bms::on_live_data(const uint8_t *data) {
   const uint32_t alarms = u32(16);
   if (alarms != this->errors_bitmask_)
     this->publish_alarms_(alarms);
+  this->record_sample_(voltage, current, soc);
 }
 
 void JkRS485Bms::decode_jk02_cell_info_(const std::vector<uint8_t> &data) {
@@ -896,6 +1053,8 @@ void JkRS485Bms::decode_jk02_cell_info_(const std::vector<uint8_t> &data) {
   if (cell_count_real > 0) {
     this->publish_state_(this->cell_voltage_min_sensor_, cell_voltage_min);
     this->publish_state_(this->cell_voltage_max_sensor_, cell_voltage_max);
+    this->cell_min_mv_ = std::lround(cell_voltage_min * 1000);
+    this->cell_max_mv_ = std::lround(cell_voltage_max * 1000);
     // Bytes 62 and 63 also hold these numbers, but the BMS picks them at another moment:
     // they often point to a cell that is not the highest or lowest one of this frame.
     this->publish_state_(this->cell_voltage_min_cell_number_sensor_, (float) cell_voltage_min_cell_number + 1);
@@ -1118,6 +1277,7 @@ void JkRS485Bms::decode_jk02_cell_info_(const std::vector<uint8_t> &data) {
 
   // 166  [192=166+26]   1   0x01                   Charging mosfet enabled                      0x00: off, 0x01: on
   this->publish_state_(this->status_charging_binary_sensor_, this->check_bit_of_byte_(data[166 + offset], 0));
+  this->switches_ = (data[166 + offset] & 1) | (data[167 + offset] & 1) << 1;
   //ESP_LOGV(TAG, "CHARGE WORKING STATUS:    0x%02X", data[166 + offset]);
   // 167  [193=167+26]  1   0x01                   Discharging mosfet enabled                   0x00: off, 0x01: on
   this->publish_state_(this->status_discharging_binary_sensor_, this->check_bit_of_byte_(data[167 + offset], 0));
@@ -1240,6 +1400,7 @@ void JkRS485Bms::decode_jk02_cell_info_(const std::vector<uint8_t> &data) {
   // ESP_LOGI(TAG, "RUNTIME SENSOR FORMATED: %s", this->total_runtime_formatted_text_sensor_);
   //  299   1   0xCD                   CHECKSUM
 
+  this->record_sample_(this->frame_voltage_, this->last_current_, frame_soc);
   this->status_notification_received_ = true;
   this->trigger_bms2sniffer_event("WORKING ! #####",02);  
 }
@@ -1654,6 +1815,23 @@ void JkRS485Bms::setup() {
       ESP_LOGI(TAG, "BMS address %02X: measurement of the connections restored", this->address_);
     }
   }
+  if (this->last_incident_text_sensor_ != nullptr) {
+    this->incidents_.reset(new IncidentRecorder());  // NOLINT(cppcoreguidelines-owning-memory)
+    std::unique_ptr<IncidentRecorder::Record> saved(new IncidentRecorder::Record());
+    uint32_t last = 0;
+    for (uint8_t i = 0; i < INCIDENTS; i++) {
+      this->incident_prefs_[i] =
+          global_preferences->make_preference<IncidentRecorder::Record>(0x4A4B5400UL + this->address_ * 16 + i, true);
+      if (this->incident_prefs_[i].load(saved.get()) && saved->valid() && saved->number > last)
+        last = saved->number;
+    }
+    if (last > 0 && this->incident_prefs_[last % INCIDENTS].load(saved.get())) {
+      this->incidents_->set_last_number(last);
+      this->publish_incident_(*saved);
+    } else {
+      this->publish_state_(this->last_incident_text_sensor_, "None");
+    }
+  }
   if (this->settings_changed_text_sensor_ != nullptr) {
     this->settings_pref_ = global_preferences->make_preference<SavedSettings>(0x4A4B5300UL + this->address_, true);
     if (!this->settings_pref_.load(&this->settings_saved_)) {
@@ -1816,6 +1994,8 @@ void JkRS485Bms::track_status_online_() {
   if (stale) {
     ESP_LOGW(TAG, "===== [BMS 0x%02X] OFFLINE: no valid data for %u s =====", this->address_,
              (unsigned) (offline_timeout / 1000));
+    if (this->online_)
+      this->incident_(IncidentRecorder::NO_ANSWER);
     this->online_ = false;
     this->publish_device_unavailable_();
     this->offline_published_ = true;
@@ -1884,6 +2064,7 @@ void JkRS485Bms::publish_device_unavailable_() {
   this->overcurrent_published_ = this->overcurrent_warning_ = false;
   this->publish_state_(this->overcurrent_time_left_sensor_, NAN);
   this->invalidate_state_(this->overcurrent_warning_binary_sensor_);
+  this->incident_known_ = false;
   this->settings_changed_ = this->settings_different_ = "";
   this->publish_state_(this->settings_changed_text_sensor_, "Offline");
   this->publish_state_(this->settings_different_text_sensor_, "Offline");

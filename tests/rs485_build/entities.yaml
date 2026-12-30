@@ -59,6 +59,8 @@ switch:
 text_sensor:
   - platform: jk_rs485_bms
     jk_rs485_bms_id: bms1
+    last_incident:
+      name: last incident
     settings_changed:
       name: settings changed
     settings_different:

@@ -25,6 +25,11 @@ cxx="g++ -std=gnu++20 -g -O1 -fsanitize=address,undefined -w -I$here/stubs -I$co
     "$comp"/jk_rs485_bms/number/*.cpp "$comp"/jk_rs485_bms/switch/*.cpp -o "$out/w"
   "$out/w" > "$out/w.txt" 2>&1
 ) & watch=$!
+(
+  $cxx "$here/test_incidents.cpp" "$comp"/jk_rs485_sniffer/*.cpp "$comp"/jk_rs485_bms/*.cpp \
+    "$comp"/jk_rs485_bms/number/*.cpp "$comp"/jk_rs485_bms/switch/*.cpp -o "$out/i"
+  "$out/i" > "$out/i.txt" 2>&1
+) & incidents=$!
 status=0
 if cmp "$comp/jk_rs485_bms/jk_alarms.h" "$comp/jk_bms_ble/jk_alarms.h"; then
   echo "PASS  same table of alarms by cable and by Bluetooth"
@@ -38,5 +43,6 @@ wait $rx || status=1
 wait $polling || status=1
 wait $live || status=1
 wait $watch || status=1
-cat "$out/rx.txt" "$out/p.txt" "$out/l.txt" "$out/w.txt"
+wait $incidents || status=1
+cat "$out/rx.txt" "$out/p.txt" "$out/l.txt" "$out/w.txt" "$out/i.txt"
 exit $status

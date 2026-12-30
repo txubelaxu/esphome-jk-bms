@@ -9,6 +9,8 @@
 //#include "esphome/core/component.h"
 #include "esphome/core/preferences.h"
 #include "cell_extra_resistance.h"
+#include <memory>
+#include "incident_recorder.h"
 #include "overcurrent_watch.h"
 #include "settings_watch.h"
 
@@ -705,6 +707,13 @@ class JkRS485Bms : public PollingComponent, public jk_rs485_sniffer::JkRS485Snif
   const int32_t *get_settings() const override { return this->settings_steady_ok_ ? this->settings_steady_ : nullptr; }
 
   void on_safe_shutdown() override;
+  void loop() override;
+  void on_incident_elsewhere() override { this->incident_(IncidentRecorder::OTHER_BMS); }
+  void set_last_incident_text_sensor(text_sensor::TextSensor *sensor) { this->last_incident_text_sensor_ = sensor; }
+  // Saves the last minute now, as if something had happened
+  void record_incident() { this->incident_(IncidentRecorder::ASKED); }
+  // Writes the saved incidents to the log, one line per reading
+  void log_incidents();
   // Starts the measurement of the connections again, after repairing one of them
   void reset_cell_extra_resistance();
   // The present settings are right: save them as the copy to compare with
@@ -803,6 +812,23 @@ class JkRS485Bms : public PollingComponent, public jk_rs485_sniffer::JkRS485Snif
   void publish_alarm_state_(binary_sensor::BinarySensor *binary_sensor, const bool &state);  
   void publish_electrical_values_(float voltage, float current);
   void publish_alarms_(uint32_t bitmask);
+
+  static constexpr uint8_t INCIDENTS = 3;  // the last ones are kept
+  void record_sample_(float voltage, float current, uint8_t soc);
+  void incident_(uint16_t reasons, bool other_alarm = false);
+  void save_incident_();
+  void publish_incident_(const IncidentRecorder::Record &record);
+  std::unique_ptr<IncidentRecorder> incidents_;  // only with its text sensor, it takes 2.5 kB
+  std::unique_ptr<IncidentRecorder::Record> incident_to_log_;
+  ESPPreferenceObject incident_prefs_[INCIDENTS];
+  uint32_t incident_number_to_log_{0};
+  uint16_t incident_line_to_log_{0};
+  uint32_t incident_alarms_{0};
+  uint16_t cell_max_mv_{0}, cell_min_mv_{0};  // of the last complete frame
+  uint8_t switches_{0};                       // bit 0: charge on, bit 1: discharge on
+  uint8_t incident_switches_{0};
+  bool incident_known_{false};  // the two above hold a previous reading
+  text_sensor::TextSensor *last_incident_text_sensor_{nullptr};
 
   void watch_overcurrent_(float current);
   float last_current_{0};

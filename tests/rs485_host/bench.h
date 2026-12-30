@@ -13,14 +13,14 @@ std::deque<uint8_t> g_rx;
 enum Live { ANSWERS, SILENT, REFUSES, CUT, DAMAGED, OTHER_MAP };
 struct Fake {
   Live live{ANSWERS}; bool alive{true}; bool full{true};
-  uint32_t mv{53000}, alarms{0}; int32_t ma{-10000}; uint8_t soc{50};
+  uint32_t mv{53000}, alarms{0}; int32_t ma{-10000}; uint8_t soc{50}; uint8_t switches{3};
   uint32_t settings[80]{}; bool ignore_writes{false}; uint16_t times{0}; int live_asked{0};
 };
 static std::map<int, Fake> bms;
 static std::deque<std::pair<uint32_t, uint8_t>> in_flight;
 static int collisions, live_polls, bad_requests, failures;
 static uint32_t last_end, shortest_pause;
-static bool echo, measure_connections;
+static bool echo, measure_connections, record_incidents;
 static uint32_t live_delay = 16;  // ms a BMS takes to start its answer to a short read
 
 static Bytes with_crc(Bytes b) {
@@ -71,7 +71,7 @@ void bus_tx(const Bytes &f) {
     for (int c = 0; c < 16; c++) {  // cell 3: 0.4 mOhm more than the others
       const int cell = 3300 + b.ma / 5000 + (c == 2 ? b.ma * 4 / 10000 : 0); r[6 + 2 * c] = cell; r[7 + 2 * c] = cell >> 8;
     }
-    le32(r, 150, b.mv); le32(r, 158, b.ma); le32(r, 166, b.alarms); r[173] = b.soc;
+    le32(r, 150, b.mv); le32(r, 158, b.ma); le32(r, 166, b.alarms); r[173] = b.soc; r[198] = b.switches & 1; r[199] = b.switches >> 1;
   }
   uint8_t s = 0; for (int i = 0; i < 299; i++) s += r[i];
   r[299] = s;
@@ -80,8 +80,8 @@ void bus_tx(const Bytes &f) {
 }
 static void check(const char *what, bool ok) { printf("%s  %s\n", ok ? "PASS" : "FAIL", what); failures += !ok; }
 
-struct TestBms : JkRS485Bms { int32_t last_read(int i) const { return this->settings_last_[i]; } };
-struct Unit { TestBms dev{}; binary_sensor::BinarySensor online, ovp, high; sensor::Sensor v, i, p, charge, discharge, soc, active; text_sensor::TextSensor hex, changed, different; sensor::Sensor left, extra3, extra_max; binary_sensor::BinarySensor warning; };
+struct TestBms : JkRS485Bms { int32_t last_read(int i) const { return this->settings_last_[i]; } uint32_t last_incident() const { return this->incidents_->record().number; } };
+struct Unit { TestBms dev{}; binary_sensor::BinarySensor online, ovp, high; sensor::Sensor v, i, p, charge, discharge, soc, active; text_sensor::TextSensor hex, changed, different, incident; sensor::Sensor left, extra3, extra_max; binary_sensor::BinarySensor warning; };
 struct Bench {
   jk_rs485_sniffer::JkRS485Sniffer hub{}; std::deque<Unit> u; uint32_t tick{0};
   Bench(int n, uint32_t live, void (*prepare)(int, Fake &) = nullptr) {
@@ -98,6 +98,7 @@ struct Bench {
       d.set_errors_bitmask_hex_text_sensor(&x.hex);
       d.set_overcurrent_time_left_sensor(&x.left); d.set_overcurrent_warning_binary_sensor(&x.warning);
       d.set_settings_changed_text_sensor(&x.changed);
+      if (record_incidents) d.set_last_incident_text_sensor(&x.incident);
       if (measure_connections) { d.set_cell_extra_resistance_sensor(2, &x.extra3); d.set_cell_extra_resistance_max_sensor(&x.extra_max); } if (k > 1) d.set_settings_different_text_sensor(&x.different);
       auto *set = bms[k].settings; set[11] = set[14] = 90000; set[12] = set[15] = 30; set[31] = 300000 + k; set[69] = 0x0240;
       if (prepare) prepare(k, bms[k]);
@@ -108,6 +109,7 @@ struct Bench {
     for (const uint32_t end = g_now + ms; g_now < end; g_now += 4, tick += 4) {
       while (!in_flight.empty() && in_flight.front().first <= g_now) { g_rx.push_back(in_flight.front().second); in_flight.pop_front(); }
       if (tick % 8 == 0) hub.loop();
+      if (tick % 8 == 0) for (auto &x : u) x.dev.loop();
       if (tick % 3000 == 0) for (auto &x : u) x.dev.update();
     }
   }

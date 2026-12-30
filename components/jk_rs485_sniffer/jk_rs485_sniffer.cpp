@@ -291,6 +291,13 @@ const int32_t *JkRS485Sniffer::get_settings_of_first(const JkRS485SnifferDevice 
   return this->devices_.front()->get_settings();
 }
 
+void JkRS485Sniffer::report_incident(const JkRS485SnifferDevice *origin) {
+  for (auto *device : this->devices_) {
+    if (device != origin)
+      device->on_incident_elsewhere();
+  }
+}
+
 float JkRS485Sniffer::limit_discharge(float total, float normal) {
   const uint32_t now = millis();
   for (auto *device : this->devices_) {

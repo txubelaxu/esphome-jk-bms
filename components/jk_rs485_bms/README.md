@@ -233,6 +233,37 @@ They say `OK`, or for example `max discharging current 75 A (was 90 A)`. The cop
 
 `cell_extra_resistance_*` needs hours of changing current. It is saved in the ESP every 6 hours and before an update or a restart asked for, and it goes on from there. After repairing a connection, start again with `id(bms0).reset_cell_extra_resistance();` in a button.
 
+### Recorder of incidents
+
+Like the black box of a plane. The ESP keeps the last minute of each BMS, and saves it when something happens:
+
+```yaml
+text_sensor:
+  - platform: jk_rs485_bms
+    jk_rs485_bms_id: bms0
+    last_incident:       # only on ESP32
+      name: last incident
+
+button:
+  - platform: template
+    name: show the incidents in the log
+    on_press:
+      - lambda: id(bms0).log_incidents();
+  - platform: template
+    name: record an incident now    # to try it
+    on_press:
+      - lambda: id(bms0).record_incident();
+```
+
+The sensor says, for example: `2026-12-30 17:22:05: overcurrent, about to cut off, discharge off, alarm Discharge OCP. Peak -95.3 A, lowest 51.20 V, cells 3.190 to 3.215 V`. The log has every reading, ready for a spreadsheet: seconds, current, voltage, highest and lowest cell, SOC, charge and discharge switches and alarms.
+
+- An incident is: a new alarm, charge or discharge switched off (also by you), a BMS that stops answering, or an overcurrent that lasts a third of the time that the BMS allows. The other BMSs record the same moment.
+- It is written to the flash at once, not when ESPHome usually does, in case the ESP loses its power too. With an overcurrent that is before the cut-off. It is written again with each new cause, and 20 s after the last one.
+- The last 3 of each BMS are kept, also after a restart or an update. The same cause within 10 minutes is not recorded again, except when the BMS is about to cut off.
+- An alarm that was already there when the ESP starts is not an incident.
+- With `live_interval` a minute has a reading every 0.4 s or so. Without it they are further apart and reach further back.
+- The date needs a `time` component. It takes 2.5 kB of memory per BMS, only when the sensor is used.
+
 ### Settings that are refused
 
 Some settings only make sense in one order. In the wrong one the BMS can cut off without a warning. A change like that is not sent, the entity keeps its value, and the reason is in the log and in `get_last_failed_write()`:

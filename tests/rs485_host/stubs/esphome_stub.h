@@ -6,6 +6,8 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
+#include <memory>
 #include <deque>
 #include <map>
 #include <string>
@@ -24,7 +26,8 @@
 #define LOG_NUMBER(...)
 #define LOG_SWITCH(...)
 #define MALLOC_CAP_8BIT 0
-template<typename... A> void stub_log(A &&...) {}
+inline int g_log_lines = 0;
+template<typename... A> void stub_log(A &&...) { g_log_lines++; }
 inline size_t heap_caps_get_largest_free_block(int) { return 100000; }
 
 extern uint32_t g_now;
@@ -54,13 +57,18 @@ struct PollingComponent : Component {
 };
 // Flash of the ESP: survives in g_flash as long as the test wants
 inline std::map<uint32_t, std::vector<uint8_t>> g_flash;
-inline int g_flash_writes = 0;
+inline int g_flash_writes = 0, g_flash_syncs = 0;
 struct ESPPreferenceObject {
   uint32_t key{0};
   template<typename T> bool save(const T *v) { auto *b = (const uint8_t *) v; g_flash[key] = {b, b + sizeof(T)}; g_flash_writes++; return true; }
   template<typename T> bool load(T *v) { if (!g_flash.count(key) || g_flash[key].size() != sizeof(T)) return false; memcpy(v, g_flash[key].data(), sizeof(T)); return true; }
 };
-struct Preferences { template<typename T> ESPPreferenceObject make_preference(uint32_t key, bool) { return {key}; } };
+struct Preferences { template<typename T> ESPPreferenceObject make_preference(uint32_t key, bool) { return {key}; } bool sync() { g_flash_syncs++; return true; } };
+struct ESPTime {
+  time_t t;
+  static ESPTime from_epoch_local(time_t t) { return {t}; }
+  size_t strftime(char *b, size_t n, const char *f) { return ::strftime(b, n, f, gmtime(&t)); }
+};
 inline Preferences g_preferences, *global_preferences = &g_preferences;
 struct Entity { std::string get_name() const { return "x"; } };
 namespace uart {

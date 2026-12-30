@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>JK incident viewer</title>
+<meta name="claude:search" content="Viewer for the incident recorder of esphome-jk-bms. Drop or paste the ESPHome log and it draws the last minute of every JK BMS: current, voltage and cells on one time line, with the alarms and cut-offs marked. A black box or flight recorder reader for LiFePO4 batteries.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#e9eaec,#141517);--panel:light-dark(#fff,#191919);--ink:light-dark(#191919,#efefef);--soft:light-dark(#666,#9c9c9c);--line:light-dark(#dcdde0,#333538);--mark:light-dark(#c9302c,#ff7a70);
+--s0:light-dark(#257de0,#338ced);--s1:light-dark(#f47230,#e76624);--s2:light-dark(#00b894,#00a888);--s3:light-dark(#f2a600,#d28e05);--s4:light-dark(#ee7fac,#e24d8b);--s5:light-dark(#008a17,#0aac23);--s6:light-dark(#6a4ce2,#9887ef);--s7:light-dark(#ec4647,#eb6263)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Geist,system-ui,"Segoe UI",Roboto,sans-serif;overflow-x:clip}
+body.over{outline:4px solid var(--s0);outline-offset:-4px}
+header,main,footer{max-width:1240px;margin:auto;padding:0 max(16px,3vw)}
+header{padding-top:28px}
+h1{font-size:clamp(30px,4.6vw,48px);line-height:1.05;font-weight:600;letter-spacing:-.02em;margin:6px 0 8px;max-width:24ch;text-wrap:balance}
+h2{font-size:17px;margin:0}
+p{margin:0;max-width:70ch}.soft{color:var(--soft)}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:18px 0}
+button,.file{font:inherit;min-height:44px;padding:8px 16px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink);cursor:pointer;display:inline-flex;align-items:center;gap:8px}
+button[aria-pressed=true]{border-color:var(--ink);box-shadow:inset 0 0 0 1px var(--ink)}button[aria-pressed=false]{color:var(--soft)}
+.file{background:var(--ink);color:var(--bg);border-color:var(--ink)}.file input{position:absolute;opacity:0;width:1px;height:1px}
+:is(button,summary,textarea,svg):focus-visible,.file:focus-within{outline:3px solid var(--s0);outline-offset:2px}
+.key{width:18px;height:3px;border-radius:2px;flex:none;display:inline-block;vertical-align:middle}
+.panel{background:var(--panel);border-radius:10px;padding:16px;margin-bottom:12px}
+ol{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:6px}
+ol li{display:grid;grid-template-columns:28px 76px minmax(0,1fr);align-items:baseline}
+ol b{font-variant-numeric:tabular-nums}ol i{font-style:normal;color:var(--mark);font-weight:700}
+.head{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+svg{display:block;width:100%;height:210px;touch-action:pan-y}
+svg text{font-size:13px;fill:var(--soft)}
+#tip{position:fixed;pointer-events:none;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px 12px;font-size:14px;box-shadow:0 4px 16px #0003;z-index:2}
+#tip div{display:flex;gap:8px;align-items:center;white-space:nowrap}
+.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums;font-size:15px}
+th,td{padding:7px 12px 7px 0;text-align:right;border-bottom:1px solid var(--line);white-space:nowrap}th:first-child,td:first-child{text-align:left}th{font-weight:500;color:var(--soft)}
+summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:600}summary::before{content:"+";width:1.2em}details[open]>summary::before{content:"\2212"}
+#all{max-height:420px;overflow:auto}
+textarea{width:100%;height:130px;font:13px/1.4 ui-monospace,monospace;font-size:16px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);padding:10px}
+#msg{color:var(--mark);font-weight:600}footer{padding-block:20px 40px;color:var(--soft);font-size:14px}[hidden]{display:none!important}
+</style></head><body>
+<header>
+<p class="soft" id="when"></p><h1 id="title"></h1><p id="sub"></p>
+<div class="bar"><label class="file"><span data-t="open"></span><input type="file" id="file" accept=".log,.txt,.csv,text/*"></label><button id="pasteBtn" data-t="paste"></button><button id="lang"></button></div>
+<p id="msg" role="status"></p>
+<div id="paste" class="panel" hidden><label for="text" data-t="pasteHere"></label><textarea id="text" spellcheck="false"></textarea><button id="read" data-t="read"></button></div>
+</header>
+<main>
+<div class="bar" id="incidents"></div>
+<div class="bar" id="banks"></div>
+<section class="panel"><h2 data-t="events"></h2><ol id="events"></ol></section>
+<section class="panel"><div class="head"><h2 data-t="current"></h2><span class="soft" data-t="currentNote"></span></div><svg id="c0" tabindex="0" role="img"></svg></section>
+<section class="panel"><div class="head"><h2 data-t="voltage"></h2><span class="soft" data-t="secs"></span></div><svg id="c1" tabindex="0" role="img"></svg></section>
+<section class="panel"><div class="head"><h2 data-t="cells"></h2><span class="soft" data-t="cellsNote"></span></div><svg id="c2" tabindex="0" role="img"></svg></section>
+<section class="panel"><h2 data-t="figures"></h2><div class="scroll"><table id="figures"></table></div></section>
+<details class="panel"><summary data-t="readings"></summary><div class="scroll" id="all"><table id="rows"></table></div></details>
+<details class="panel"><summary data-t="how"></summary><p data-t="howText"></p></details>
+</main>
+<footer><span data-t="private"></span> <a href="https://github.com/txubelaxu/esphome-jk-bms" style="color:inherit">esphome-jk-bms</a></footer>
+<div id="tip" hidden></div>
+<script>
+{
+const T={en:{open:'Open a log',paste:'Paste a log',pasteHere:'Paste here the lines of the ESPHome log',read:'Draw it',events:'What happened',current:'Current (A)',currentNote:'below zero: discharge',voltage:'Voltage (V)',secs:'seconds from the first sign',cells:'Highest and lowest cell (V)',cellsNote:'the wider the band, the more apart',figures:'Extremes',readings:'Every reading',how:'How to get the log',
+howText:'Open the log of the ESP32 with "esphome logs", or in the ESPHome dashboard, and press the button that calls log_incidents(). Save the log and drop it on this page. It may hold anything else: only the lines of the recorder are used.',private:'Nothing leaves your computer: the file is read by this page only.',
+none:'There are no incidents in that text. Look for lines such as 01-1;-12.4;-95.1;51.20;…',bank:'BMS',inc:'Incident',example:'Simulated example, not a real battery',noTime:'Unknown date',
+reasons:['Overcurrent','About to cut off','New alarm','Discharge off','Charge off','No answer','Incident in another BMS','Recorded by hand'],alarmOff:'alarm over',alarm:'alarm',dOff:'discharge switched off',dOn:'discharge switched on again',cOff:'charge switched off',cOn:'charge switched on again',first:'recording starts',noneEv:'No alarms and no switches changed in this minute.',
+tCut:(b,a)=>`BMS ${b} cut off its discharge, with a peak of ${a} A`,tChg:(b,a)=>`BMS ${b} cut off its charge, with a peak of ${a} A`,tAlarm:(b,n)=>`BMS ${b}: ${n}`,tOver:(b,a)=>`BMS ${b} went up to ${a} A, without a cut-off`,tLost:b=>`BMS ${b} stopped answering`,tHand:'One minute of your batteries, recorded by hand',tOther:'One minute of your batteries',
+cols:['BMS','Peak A','Lowest V','Highest cell','Lowest cell','Most apart (mV)','SOC %'],rcols:['BMS','s','A','V','Highest cell','Lowest cell','SOC %','Charge','Discharge','Alarms'],on:'on',off:'off',n:(k,s)=>`${k} readings, ${s} s.`,other:'Español'},
+es:{open:'Abrir un registro',paste:'Pegar un registro',pasteHere:'Pega aquí las líneas del registro de ESPHome',read:'Dibujar',events:'Qué pasó',current:'Corriente (A)',currentNote:'bajo cero: descarga',voltage:'Tensión (V)',secs:'segundos desde el primer indicio',cells:'Celda más alta y más baja (V)',cellsNote:'cuanto más ancha la banda, más separadas',figures:'Valores extremos',readings:'Todas las lecturas',how:'Cómo conseguir el registro',
+howText:'Abre el registro del ESP32 con «esphome logs» o en el panel de ESPHome y pulsa el botón que llama a log_incidents(). Guarda el registro y arrástralo a esta página. Puede contener otras cosas: solo se usan las líneas de la caja negra.',private:'Nada sale de tu ordenador: solo esta página lee el archivo.',
+none:'En ese texto no hay incidentes. Busca líneas como 01-1;-12.4;-95.1;51.20;…',bank:'BMS',inc:'Incidente',example:'Ejemplo simulado, no es una batería real',noTime:'Fecha desconocida',
+reasons:['Exceso de corriente','A punto de cortar','Alarma nueva','Descarga cortada','Carga cortada','Sin respuesta','Incidente en otro BMS','Grabado a mano'],alarmOff:'fin de la alarma',alarm:'alarma',dOff:'descarga cortada',dOn:'descarga conectada otra vez',cOff:'carga cortada',cOn:'carga conectada otra vez',first:'empieza la grabación',noneEv:'Ni alarmas ni interruptores cambiados en este minuto.',
+tCut:(b,a)=>`El BMS ${b} cortó la descarga, con un pico de ${a} A`,tChg:(b,a)=>`El BMS ${b} cortó la carga, con un pico de ${a} A`,tAlarm:(b,n)=>`BMS ${b}: ${n}`,tOver:(b,a)=>`El BMS ${b} llegó a ${a} A, sin cortar`,tLost:b=>`El BMS ${b} dejó de contestar`,tHand:'Un minuto de tus baterías, grabado a mano',tOther:'Un minuto de tus baterías',
+cols:['BMS','Pico A','V mínima','Celda más alta','Celda más baja','Separación máx. (mV)','SOC %'],rcols:['BMS','s','A','V','Celda más alta','Celda más baja','SOC %','Carga','Descarga','Alarmas'],on:'sí',off:'no',n:(k,s)=>`${k} lecturas, ${s} s.`,other:'English'}};
+const ALARMS=['Wire resistance','MOS overtemperature','Cell quantity','Current sensor error','Cell OVP','Battery OVP','Charge OCP','Charge SCP','Charge OTP','Charge UTP','CPU aux comm error','Cell UVP','Battery UVP','Discharge OCP','Discharge SCP','Discharge OTP','Charge MOS','Discharge MOS','GPS disconnected','Modify password in time','Discharge on failed','Battery overtemperature','Temperature sensor anomaly','PLC module anomaly','SCP release failed','Discharge OCP II','Discharge OCP III','Discharge UTP','GPS remote lock'];
+const $=i=>document.getElementById(i),el=(n,t,c)=>{const e=document.createElement(n);if(t!=null)e.textContent=t;if(c)e.className=c;return e};
+const svgEl=(n,a,t)=>{const e=document.createElementNS('http://www.w3.org/2000/svg',n);for(const k in a)e.setAttribute(k,a[k]);if(t!=null)e.textContent=t;return e};
+let lang=(navigator.language||'').startsWith('es')?'es':'en',groups=[],at=0,hidden=new Set();const EXAMPLE=1798650000;
+const color=b=>{const i=[...new Set(groups.flatMap(g=>g.banks.map(x=>x.bank)))].sort((x,y)=>x-y).indexOf(b);return i<8?`var(--s${i})`:'var(--soft)'};
+// The log may hold colours, other lines and the same incident several times: the last one is used
+function parse(text){
+  const recs=new Map();
+  for(const raw of text.replace(/\x1b\[[0-9;]*m/g,'').split(/\r?\n/)){
+    let m=raw.match(/BMS address ([0-9A-F]{2}), incident (\d+), epoch (\d+), reasons 0x([0-9A-F]+)/i);
+    if(m){recs.set(m[1]+'-'+m[2],{bank:parseInt(m[1],16),number:+m[2],epoch:+m[3],reasons:parseInt(m[4],16),rows:[]});continue}
+    m=raw.match(/\b([0-9A-F]{2})-(\d+);(-?[\d.]+);(-?[\d.]+);([\d.]+);([\d.]+);([\d.]+);(\d+);([01]);([01]);0x([0-9A-F]{8})/i);
+    if(!m)continue;
+    const k=m[1]+'-'+m[2];
+    if(!recs.has(k))recs.set(k,{bank:parseInt(m[1],16),number:+m[2],epoch:0,reasons:0,rows:[]});
+    recs.get(k).rows.push({t:+m[3],a:+m[4],v:+m[5],hi:+m[6],lo:+m[7],soc:+m[8],chg:+m[9],dis:+m[10],al:parseInt(m[11],16)});
+  }
+  const out=[];
+  for(const r of [...recs.values()].filter(r=>r.rows.length).sort((a,b)=>a.epoch-b.epoch||a.number-b.number)){
+    // The BMSs of one battery record the same moment, a second apart at most
+    const g=r.epoch?out.find(g=>g.epoch&&r.epoch-g.epoch<=2&&!g.banks.some(b=>b.bank===r.bank)):null;
+    if(g){const d=r.epoch-g.epoch;r.rows.forEach(x=>x.t+=d);g.banks.push(r)}else out.push({epoch:r.epoch,number:r.number,banks:[r]});
+  }
+  out.forEach(g=>g.banks.sort((a,b)=>a.bank-b.bank));return out;
+}
+// A JK that cuts off at 90 A for 30 s, and the other one that is left with the whole load
+function demo(){
+  let s='';const noise=(i,k)=>Math.sin(i*k)*.9+Math.sin(i*k*2.7)*.6;
+  for(const b of [1,2]){s+=`BMS address 0${b}, incident 4, epoch ${EXAMPLE}, reasons 0x${b==1?'0F':'40'}\n`;
+    for(let i=0;i<150;i++){const t=-28+i*.45,on=t>-10,cut=t>20.3,q=b==1?.56:.44,load=on?168:42;
+      let a=b==1?(cut?0:-load*q):-(cut?load*.98:load*q);if(a)a+=noise(i,b*1.3);
+      const v=53.05+a*.0135+(cut&&b==1?.1:0),sp=2+Math.abs(a)*.33;
+      s+=`0${b}-4;${t.toFixed(1)};${a.toFixed(1)};${v.toFixed(2)};${(v/16+sp*.0004).toFixed(3)};${(v/16-sp*.0006).toFixed(3)};${b==1?71:72};1;${b==1&&cut?0:1};0x${b==1&&cut?'00002000':'00000000'}\n`}}
+  return s;
+}
+const names=x=>ALARMS.filter((_,i)=>x>>>i&1).join(', ');
+const peak=rows=>rows.reduce((p,r)=>Math.abs(r.a)>Math.abs(p)?r.a:p,0);
+function events(g){
+  const L=T[lang],ev=[];
+  for(const b of g.banks)b.rows.forEach((r,i)=>{const p=b.rows[i-1];if(!p)return;const add=t=>ev.push({t:r.t,bank:b.bank,text:t});
+    const on=r.al&~p.al,off=p.al&~r.al;if(on)add(`${L.alarm} ${names(on)}`);if(off)add(`${L.alarmOff} ${names(off)}`);
+    if(p.dis!==r.dis)add(r.dis?L.dOn:L.dOff);if(p.chg!==r.chg)add(r.chg?L.cOn:L.cOff)});
+  for(const b of g.banks)if(b.reasons&~(4|8|16))ev.push({t:0,bank:b.bank,text:L.reasons.filter((_,i)=>(b.reasons&~(4|8|16|2))>>i&1).join(', ')||L.reasons[1]});
+  return ev.sort((a,b)=>a.t-b.t||a.bank-b.bank);
+}
+function finding(g){
+  const L=T[lang],off=k=>g.banks.find(b=>b.rows.some((r,i)=>i&&b.rows[i-1][k]&&!r[k]));let b;
+  const before=(b,k)=>{const i=b.rows.findIndex((r,i)=>i&&b.rows[i-1][k]&&!r[k]);return Math.abs(peak(b.rows.slice(0,i))).toFixed(1)};
+  if(b=off('dis'))return L.tCut(b.bank,before(b,'dis'));if(b=off('chg'))return L.tChg(b.bank,before(b,'chg'));
+  const seen=b=>b.rows.reduce((x,r,i)=>i?x|(r.al&~b.rows[i-1].al):x,0);
+  if(b=g.banks.find(seen))return L.tAlarm(b.bank,names(seen(b)));
+  if(b=g.banks.find(b=>b.reasons&32))return L.tLost(b.bank);if(b=g.banks.find(b=>b.reasons&3))return L.tOver(b.bank,Math.abs(peak(b.rows)).toFixed(1));
+  return g.banks.some(b=>b.reasons&128)?L.tHand:L.tOther;
+}
+const shown=()=>groups[at].banks.filter(b=>!hidden.has(b.bank));
+const ticks=(a,b,n)=>{const r=(b-a)/n,p=10**Math.floor(Math.log10(r)),s=[1,2,5,10].map(x=>x*p).find(x=>x>=r),o=[];for(let v=Math.ceil(a/s-1e-9)*s;v<=b+1e-9;v+=s)o.push(+v.toFixed(6));return[o,Math.max(0,-Math.floor(Math.log10(s)+1e-9))]};
+let scale=null;
+function draw(){
+  const g=groups[at],B=shown(),evs=events(g).filter(e=>!hidden.has(e.bank)),all=g.banks.flatMap(b=>b.rows),x0=Math.min(...all.map(r=>r.t)),x1=Math.max(...all.map(r=>r.t),x0+1);
+  [['a'],['v'],['hi','lo']].forEach((keys,c)=>{
+    const s=$('c'+c),W=s.clientWidth,H=s.clientHeight,l=48,r=12,t=22,bt=26;s.replaceChildren();if(!W)return;
+    const vals=B.flatMap(b=>b.rows.flatMap(q=>keys.map(k=>q[k])));if(!vals.length)return;
+    let lo=Math.min(...vals),hi=Math.max(...vals);if(c==0){lo=Math.min(lo,0);hi=Math.max(hi,0)}const pad=Math.max((hi-lo)*.08,[1,.05,.004][c]);lo-=pad;hi+=pad;
+    const X=v=>l+(v-x0)/(x1-x0)*(W-l-r),Y=v=>t+(hi-v)/(hi-lo)*(H-t-bt);scale={X,x0,x1,l,r};
+    const [yt,d]=ticks(lo,hi,4);for(const v of yt){s.append(svgEl('line',{x1:l,x2:W-r,y1:Y(v),y2:Y(v),stroke:v===0&&c==0?'var(--soft)':'var(--line)'}),svgEl('text',{x:l-8,y:Y(v)+4,'text-anchor':'end'},v.toFixed(d)))}
+    for(const v of ticks(x0,x1,W<500?4:8)[0])s.append(svgEl('text',{x:X(v),y:H-6,'text-anchor':'middle'},(v>0?'+':'')+v));
+    // Numbers of the events, at the same place in the three charts. Those at one moment share a line
+    const marks=[];evs.forEach((e,i)=>{const m=marks.find(m=>Math.abs(X(m.t)-X(e.t))<26);m?m.n.push(i+1):marks.push({t:e.t,n:[i+1]})});
+    for(const m of marks)s.append(svgEl('line',{x1:X(m.t),x2:X(m.t),y1:t-4,y2:H-bt,stroke:'var(--mark)','stroke-dasharray':'3 3'}),svgEl('text',{x:Math.min(W-r-14,Math.max(l+8,X(m.t))),y:13,'text-anchor':'middle',style:'fill:var(--mark);font-weight:700'},m.n.length>2?m.n[0]+'–'+m.n.at(-1):m.n.join(', ')));
+    for(const b of B){const col=color(b.bank),path=k=>b.rows.map((q,i)=>(i&&q.t-b.rows[i-1].t<8?'L':'M')+X(q.t).toFixed(1)+' '+Y(q[k]).toFixed(1)).join('');
+      if(c==2)s.append(svgEl('path',{d:'M'+b.rows.map(q=>X(q.t).toFixed(1)+' '+Y(q.hi).toFixed(1)).join('L')+'L'+[...b.rows].reverse().map(q=>X(q.t).toFixed(1)+' '+Y(q.lo).toFixed(1)).join('L')+'Z',style:`fill:${col}`,opacity:.18}));
+      for(const k of keys)s.append(svgEl('path',{d:path(k),fill:'none',style:`stroke:${col}`,'stroke-width':2,'stroke-linejoin':'round'}))}
+    s.append(svgEl('line',{class:'cross',y1:t,y2:H-bt,stroke:'var(--ink)',visibility:'hidden'}));
+    s.setAttribute('aria-label',T[lang][['current','voltage','cells'][c]]);
+  });
+}
+let cur=0;
+function point(t,x,y){
+  if(!scale)return;cur=Math.min(scale.x1,Math.max(scale.x0,t));const tip=$('tip');tip.replaceChildren();const L=T[lang];
+  const near=shown().map(b=>[b,b.rows.reduce((p,r)=>Math.abs(r.t-cur)<Math.abs(p.t-cur)?r:p)]);if(!near.length)return;
+  const snap=near.reduce((p,n)=>Math.abs(n[1].t-cur)<Math.abs(p-cur)?n[1].t:p,1e9);
+  tip.append(el('div',(snap>0?'+':'')+snap.toFixed(1)+' s','soft'));
+  for(const [b,r] of near){const d=el('div'),k=el('span',null,'key');k.style.background=color(b.bank);d.append(k,el('b',`${r.a.toFixed(1)} A  ·  ${r.v.toFixed(2)} V  ·  ${r.lo.toFixed(3)}–${r.hi.toFixed(3)} V`),el('span',`${L.bank} ${b.bank}`,'soft'));tip.append(d);if(r.al)tip.append(el('div',names(r.al)))}
+  document.querySelectorAll('.cross').forEach(c=>{const X=scale.X(snap);c.setAttribute('x1',X);c.setAttribute('x2',X);c.setAttribute('visibility','visible')});
+  tip.hidden=false;const w=tip.offsetWidth,h=tip.offsetHeight;tip.style.left=Math.max(8,Math.min(innerWidth-w-8,x+16))+'px';tip.style.top=(y+h+20>innerHeight?y-h-14:y+16)+'px';
+}
+const leave=()=>{$('tip').hidden=true;document.querySelectorAll('.cross').forEach(c=>c.setAttribute('visibility','hidden'))};
+function render(){
+  const L=T[lang],g=groups[at];document.documentElement.lang=lang;document.querySelectorAll('[data-t]').forEach(e=>e.textContent=L[e.dataset.t]);$('lang').textContent=L.other;
+  const all=g.banks.flatMap(b=>b.rows),span=Math.max(...all.map(r=>r.t))-Math.min(...all.map(r=>r.t));
+  const date=x=>x.epoch?new Date(x.epoch*1000).toLocaleString(lang,{dateStyle:'medium',timeStyle:'medium'}):L.noTime;
+  $('when').textContent=g.epoch===EXAMPLE?L.example:date(g);$('title').textContent=finding(g);$('sub').textContent=L.n(all.length,span.toFixed(0));
+  $('incidents').hidden=groups.length<2;$('incidents').replaceChildren(...groups.map((x,i)=>{const b=el('button',x.epoch===EXAMPLE?L.example:date(x));b.setAttribute('aria-pressed',i===at);b.onclick=()=>{at=i;render()};return b}));
+  $('banks').replaceChildren(...g.banks.map(x=>{const b=el('button'),k=el('span',null,'key');k.style.background=color(x.bank);b.append(k,`${L.bank} ${x.bank}`);b.setAttribute('aria-pressed',!hidden.has(x.bank));b.onclick=()=>{hidden.has(x.bank)?hidden.delete(x.bank):hidden.add(x.bank);render()};return b}));
+  const ev=events(g).filter(e=>!hidden.has(e.bank));$('events').replaceChildren(...(ev.length?ev.map((e,i)=>{const li=el('li');li.append(el('i',i+1),el('b',(e.t>0?'+':'')+e.t.toFixed(1)+' s'),el('span',`${L.bank} ${e.bank}: ${e.text}`));return li}):[el('p',L.noneEv,'soft')]));
+  const table=(t,h,rows)=>{const tr=(c,n)=>{const r=el('tr');c.forEach(x=>r.append(el(n,x)));return r};t.replaceChildren(tr(h,'th'),...rows.map(r=>tr(r,'td')))};
+  table($('figures'),L.cols,shown().map(b=>[`${L.bank} ${b.bank}`,peak(b.rows).toFixed(1),Math.min(...b.rows.map(r=>r.v)).toFixed(2),Math.max(...b.rows.map(r=>r.hi)).toFixed(3),Math.min(...b.rows.map(r=>r.lo)).toFixed(3),Math.round(Math.max(...b.rows.map(r=>r.hi-r.lo))*1000),b.rows.at(-1).soc]));
+  table($('rows'),L.rcols,shown().flatMap(b=>b.rows.map(r=>[b.bank,r.t.toFixed(1),r.a.toFixed(1),r.v.toFixed(2),r.hi.toFixed(3),r.lo.toFixed(3),r.soc,r.chg?L.on:L.off,r.dis?L.on:L.off,names(r.al)||'–'])));
+  leave();draw();
+}
+function load(text){const g=parse(text);if(!g.length){$('msg').textContent=T[lang].none;return}$('msg').textContent='';groups=g;at=g.length-1;hidden.clear();$('paste').hidden=true;render()}
+const readFile=f=>f&&f.text().then(t=>load(t));
+$('file').onchange=e=>{readFile(e.target.files[0]);e.target.value=''};
+$('pasteBtn').onclick=()=>{$('paste').hidden=!$('paste').hidden;if(!$('paste').hidden)$('text').focus()};$('read').onclick=()=>load($('text').value);
+$('lang').onclick=()=>{lang=lang==='es'?'en':'es';render()};
+addEventListener('dragover',e=>{e.preventDefault();document.body.classList.add('over')});addEventListener('dragleave',()=>document.body.classList.remove('over'));
+addEventListener('drop',e=>{e.preventDefault();document.body.classList.remove('over');readFile(e.dataTransfer.files[0])});
+for(const i of [0,1,2]){const s=$('c'+i);
+  const move=e=>{const b=s.getBoundingClientRect();point(scale.x0+(e.clientX-b.left-scale.l)/(b.width-scale.l-scale.r)*(scale.x1-scale.x0),e.clientX,e.clientY)};
+  s.onpointermove=move;s.onpointerdown=move;s.onpointerleave=leave;s.onblur=leave;
+  const key=d=>{const b=s.getBoundingClientRect();const t=Math.min(scale.x1,Math.max(scale.x0,cur+d));point(t,b.left+scale.X(t),b.top+60)};
+  s.onfocus=()=>{if(s.matches(':focus-visible'))key(0)};s.onkeydown=e=>{const d={ArrowLeft:-.5,ArrowRight:.5}[e.key];if(d){e.preventDefault();key(d)}}}
+load(demo());
+const ro=new ResizeObserver(()=>draw());ro.observe($('c0'));
+}
+</script></body></html>

@@ -257,6 +257,8 @@ button:
 
 The sensor says, for example: `2026-12-30 17:22:05: overcurrent, about to cut off, discharge off, alarm Discharge OCP. Peak -95.3 A, lowest 51.20 V, cells 3.190 to 3.215 V`. The log has every reading, ready for a spreadsheet: seconds, current, voltage, highest and lowest cell, SOC, charge and discharge switches and alarms.
 
+To see it as a chart, download [`tools/incident_viewer.html`](../../tools/incident_viewer.html), open it in a browser and drop the log on it. It works offline and sends nothing.
+
 - An incident is: a new alarm, charge or discharge switched off (also by you), a BMS that stops answering, or an overcurrent that lasts a third of the time that the BMS allows. The other BMSs record the same moment.
 - It is written to the flash at once, not when ESPHome usually does, in case the ESP loses its power too. With an overcurrent that is before the cut-off. It is written again with each new cause, and 20 s after the last one.
 - The last 3 of each BMS are kept, also after a restart or an update. The same cause within 10 minutes is not recorded again, except when the BMS is about to cut off.

@@ -15,5 +15,5 @@ Then open `http://<address of the ESP32>/jk`.
 - The data are prepared only while somebody has the page open.
 - It has no password of its own: whoever is in your network can see it. It uses the server of `web_server`, if you
   have it, with its port and its password.
-- ESP32 only. The page takes about 10 kB of flash, plus the web server if you had none.
+- ESP32 only. It takes about 30 kB of flash with the web server.
 - `panel.html` also works alone: open it from your disk and drop a log with incidents on it.

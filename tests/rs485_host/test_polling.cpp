@@ -14,6 +14,7 @@ static std::map<int, FakeBms> bms;
 static int last_asked, talked_over;  // sent to another while BMS 2 was still answering
 static uint32_t answer_end;
 static int polls, empty_polls, silent_polls, collisions;
+static std::map<int, int> polls_to;
 static uint32_t write_sent, answer_delay = 60, part_gap = 8;
 
 static Bytes with_crc(Bytes b) {
@@ -33,7 +34,7 @@ void bus_tx(const Bytes &f) {
     in_flight.push_back({g_now + answer_delay, with_crc(Bytes(f.begin(), f.begin() + 6))});
     return;
   }
-  polls++; empty_polls += !bms.count(a); silent_polls += bms.count(a) && !bms[a].answers;
+  polls++; polls_to[a]++; empty_polls += !bms.count(a); silent_polls += bms.count(a) && !bms[a].answers;
   const int type = f[3] == 0x1E ? 1 : f[3] == 0x20 ? 2 : 3;
   if (!there || (type == 3 && !bms[a].answers_info) || (type == 1 && !bms[a].answers_settings)) return;
   Bytes r(300, 0); r[0] = 0x55; r[1] = 0xAA; r[2] = 0xEB; r[3] = 0x90; r[4] = type;
@@ -91,6 +92,27 @@ static int failures = 0;
 static void check(const char *what, bool ok) { printf("%s  %s\n", ok ? "PASS" : "FAIL", what); failures += !ok; }
 
 int main() {
+  { // BMS 3 and 4 are on the bus, but not in the YAML
+    Bench alone(2); fast(alone.hub); alone.run(60000); const uint32_t before = g_now; alone.run(600000);
+    const auto count = [](Bench &b, uint32_t from) { return std::count_if(b.dev[0].cells.begin(), b.dev[0].cells.end(), [&](uint32_t t) { return t >= from; }); };
+    const long expected = count(alone, before);
+    Bench b(2); fast(b.hub); bms[3]; bms[4]; b.run(60000); polls = 0; polls_to.clear(); const uint32_t from = g_now; b.run(600000);
+    const int others = polls_to[3] + polls_to[4];
+    printf("      (not in the YAML: %d of %d requests; cells of BMS 1 read %ld times, %ld without them)\n", others, polls, count(b, from), expected);
+    check("BMS not in the YAML: asked once every 30 s", others >= 36 && others <= 42);  // 2 of them, 600 s
+    check("BMS not in the YAML: the others are read as often as without it", count(b, from) * 100 >= expected * 95);
+    check("BMS not in the YAML: still listed as available", b.hub.is_node_available(3) && b.hub.is_node_available(4));
+    bms[3].answers = false; b.run(180000);
+    check("BMS not in the YAML: removed when it stops answering", !b.hub.is_node_available(3) && b.hub.is_node_available(4)); }
+  { // The same with a real master, which polls BMS 1 and 3
+    Bench b(1); bms[3]; polls_to.clear();
+    for (int i = 0; i < 200; i++) {
+      const int a = i % 2 ? 3 : 1; const Bytes ask = with_crc({uint8_t(a), 0x10, 0x16, 0x20, 0, 1, 2, 0, 0});
+      in_flight.push_back({g_now, ask}); b.run(16);
+      bus_tx(ask); polls_to[a]--; b.run(1484);
+    }
+    printf("      (real master: device info asked %d times to BMS 1, %d to BMS 3, not in the YAML)\n", polls_to[1], polls_to[3]);
+    check("real master: device info not asked to a BMS that is not in the YAML", polls_to[1] >= 1 && polls_to[1] <= 3 && polls_to[3] == 0); }
   { Bench b(2); b.run(10000);
     check("2 BMS: cells of both read within 10 s of the start", !b.dev[0].cells.empty() && !b.dev[1].cells.empty());
     b.run(50000); polls = empty_polls = 0; const uint32_t from = g_now; b.run(1200000);

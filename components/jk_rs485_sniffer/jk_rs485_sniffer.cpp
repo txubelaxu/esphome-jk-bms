@@ -64,6 +64,7 @@ static const uint16_t TIME_BETWEEN_UNCONFIGURED_SCAN_MILLISECONDS=5000;
 static const uint8_t FAST_SCAN_ATTEMPTS = 3;
 static const uint16_t TIME_BETWEEN_SLOW_SCAN_MILLISECONDS = 2000;
 static const uint16_t TIME_BETWEEN_SLOW_UNCONFIGURED_SCAN_MILLISECONDS = 60000;
+static const uint32_t TIME_BETWEEN_UNCONFIGURED_POLLS_MILLISECONDS = 30000;  // a BMS that answers but is not in the YAML
 static const uint16_t NO_MESSAGE_RECEIVED_TIME_SET_AS_UNAVAILABLE_MILLISECONDS = 10000;
 // ESP acting as master: a node is set unavailable after this many consecutive polls
 // without answer, and never before the time above. A time limit alone does not work there: with many BMSs on the bus each one
@@ -638,6 +639,15 @@ uint8_t JkRS485Sniffer::next_frame_type_(uint8_t node, uint32_t now) const {
   // Only polls count: a BMS just written would miss its turn
   if (!n.available || (n.last_poll_sent != 0 && now - n.last_poll_sent <= this->bms_poll_gap_))
     return 0;
+  // Nobody uses the data of a BMS that is not in the YAML: only check that it is still there, and
+  // read back a broadcast change
+  if (!this->is_configured_(node)) {
+    for (const uint8_t type : {1, 3}) {
+      if (this->needs_read_back_(node, type, now))
+        return type;
+    }
+    return n.last_poll_sent == 0 || now - n.last_poll_sent > TIME_BETWEEN_UNCONFIGURED_POLLS_MILLISECONDS ? 1 : 0;
+  }
   const struct {
     uint8_t type;
     uint32_t last;
@@ -837,8 +847,9 @@ void JkRS485Sniffer::follow_real_master_(uint32_t now) {
     const auto &node = this->rs485_network_node[address];
     if (!node.available || now - node.last_request_sent < this->bms_poll_gap_)
       continue;
-    if (node.last_device_info_request_received_OK == 0 || this->needs_read_back_(address, 3, now) ||
-        now - node.last_device_info_request_received_OK > TIME_BETWEEN_DEVICE_INFO_REQUESTS_REAL_MASTER_MILLISECONDS) {
+    const bool due = node.last_device_info_request_received_OK == 0 ||
+                     now - node.last_device_info_request_received_OK > TIME_BETWEEN_DEVICE_INFO_REQUESTS_REAL_MASTER_MILLISECONDS;
+    if (this->needs_read_back_(address, 3, now) || (due && this->is_configured_(address))) {
       this->device_info_index_ = address;
       this->send_request_to_slave(address, 3);
       return;

@@ -222,7 +222,7 @@ async function incidents(now){
     const id=b.a+'-'+n,old=kept.get(id);
     // It grows for 20 s after its last reason: the newest one is read again
     if(old&&(old.done||Date.now()-old.read<30000))continue;
-    for(let i=0;i<8;i++){const r=await get(`/jk/incident?bms=${b.a}&n=${n}`);if(r.status===202){await wait(400);continue}
+    for(let i=0;i<8;i++){const r=await get(`/jk/incident?bms=${b.a}&n=${n}`);if(r.status===204){await wait(400);continue}
       if(r.ok){const x=record(await r.arrayBuffer(),b.a);kept.set(id,{x,done:!!old,read:Date.now()});news=true}else kept.set(id,{done:true,read:0});break}
   }
   if(!news)return;
@@ -231,7 +231,7 @@ async function incidents(now){
 }
 async function live(first){
   if(document.hidden)return true;
-  let r;try{r=await get('/jk/live');if(r.status===202)return true;if(!r.ok)throw 0;r=(await r.json()).bms}catch(e){if(!first&&++failed>2)$('msg').textContent=T[lang].noLink;return false}
+  let r;try{r=await get('/jk/live');if(r.status===204)return true;if(!r.ok)throw 0;r=(await r.json()).bms}catch(e){if(!first&&++failed>2)$('msg').textContent=T[lang].noLink;return false}
   if(failed>2)$('msg').textContent='';failed=0;
   let g=groups[0];if(!g?.live){groups=[g={live:true,epoch:0,number:0,banks:[],now:r}];at=0}
   const t=performance.now()/1000;g.now=r;
@@ -243,7 +243,9 @@ async function live(first){
 }
 async function start(){
   // From a file, or in another web page, it is only the viewer
-  if(!/^\/(jk)?$/.test(location.pathname)||!location.protocol.startsWith('http')||!(await live(true)))return load(demo());
+  if(!/^\/(jk)?$/.test(location.pathname)||!location.protocol.startsWith('http'))return load(demo());
+  for(let n=0;!(await live(true));n++){if(n>2&&location.pathname==='/')return load(demo());$('msg').textContent=T[lang].noLink;await wait(1000)}
+  $('msg').textContent='';
   let busy=false;for(;;){await wait(1000);const r=await live();if(Array.isArray(r)&&!busy){busy=true;incidents(r).catch(()=>{}).finally(()=>busy=false)}}
 }
 start();

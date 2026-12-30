@@ -106,13 +106,13 @@ void JkRS485Web::send_live_(AsyncWebServerRequest *request) {
       json = this->live_;
   }
   if (json.empty()) {
-    request->send(202);
+    request->send(204);
     return;
   }
   request->send(request->beginResponse(200, "application/json", json));
 }
 
-// 202 until the main loop has read it from the flash: the page asks again
+// 204 (the server of ESPHome has no 202) until the main loop has read it from the flash: the page asks again
 void JkRS485Web::send_incident_(AsyncWebServerRequest *request) {
   const uint32_t address = strtoul(request->arg("bms").c_str(), nullptr, 10);
   const uint32_t number = strtoul(request->arg("n").c_str(), nullptr, 10);
@@ -139,7 +139,7 @@ void JkRS485Web::send_incident_(AsyncWebServerRequest *request) {
     }
   }
   if (raw.empty()) {
-    request->send(202);
+    request->send(204);
   } else if (raw.size() == 1) {
     request->send(404);
   } else {

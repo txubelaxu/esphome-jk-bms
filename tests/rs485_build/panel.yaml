@@ -1,0 +1,19 @@
+# The panel of the BMSs in the ESP32 (used by the GitHub checks)
+packages:
+  minimal: !include minimal.yaml
+
+external_components:
+  - source: ../../components
+    components: [jk_rs485_web]
+
+wifi:
+  ssid: test
+  password: testtest
+
+text_sensor:
+  - platform: jk_rs485_bms
+    jk_rs485_bms_id: bms1
+    last_incident:
+      name: Last incident
+
+jk_rs485_web:

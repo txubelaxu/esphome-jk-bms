@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
-<title>JK incident viewer</title>
+<title>JK batteries</title>
 <meta name="claude:search" content="Viewer for the incident recorder of esphome-jk-bms. Drop or paste the ESPHome log and it draws the last minute of every JK BMS: current, voltage and cells on one time line, with the alarms and cut-offs marked. A black box or flight recorder reader for LiFePO4 batteries.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
@@ -18,6 +18,10 @@ p{margin:0;max-width:70ch}.soft{color:var(--soft)}
 .bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:18px 0}
 button,.file{font:inherit;min-height:44px;padding:8px 16px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink);cursor:pointer;display:inline-flex;align-items:center;gap:8px}
 button[aria-pressed=true]{border-color:var(--ink);box-shadow:inset 0 0 0 1px var(--ink)}button[aria-pressed=false]{color:var(--soft)}
+.cards{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,440px),1fr));margin-bottom:12px}.cards .panel{margin:0}
+.big{font-size:44px;line-height:1.1;font-weight:600;letter-spacing:-.02em;font-variant-numeric:tabular-nums;margin:8px 0 2px}.warn{color:var(--mark);font-weight:600}
+.cells{display:grid;grid-template-columns:repeat(auto-fill,minmax(72px,1fr));gap:6px;margin:14px 0 10px;font-variant-numeric:tabular-nums;font-size:14px;line-height:1.35}
+.cells div{border:1px solid var(--line);border-radius:6px;padding:5px 7px}.cells .edge{border-color:var(--ink)}.cells b{display:block;font-size:15px}
 .file{background:var(--ink);color:var(--bg);border-color:var(--ink)}.file input{position:absolute;opacity:0;width:1px;height:1px}
 :is(button,summary,textarea,svg):focus-visible,.file:focus-within{outline:3px solid var(--s0);outline-offset:2px}
 .key{width:18px;height:3px;border-radius:2px;flex:none;display:inline-block;vertical-align:middle}
@@ -46,6 +50,7 @@ textarea{width:100%;height:130px;font:13px/1.4 ui-monospace,monospace;font-size:
 <main>
 <div class="bar" id="incidents"></div>
 <div class="bar" id="banks"></div>
+<div id="live" class="cards" hidden></div>
 <section class="panel"><h2 data-t="events"></h2><ol id="events"></ol></section>
 <section class="panel"><div class="head"><h2 data-t="current"></h2><span class="soft" data-t="currentNote"></span></div><svg id="c0" tabindex="0" role="img"></svg></section>
 <section class="panel"><div class="head"><h2 data-t="voltage"></h2><span class="soft" data-t="secs"></span></div><svg id="c1" tabindex="0" role="img"></svg></section>
@@ -61,15 +66,15 @@ textarea{width:100%;height:130px;font:13px/1.4 ui-monospace,monospace;font-size:
 const T={en:{open:'Open a log',paste:'Paste a log',pasteHere:'Paste here the lines of the ESPHome log',read:'Draw it',events:'What happened',current:'Current (A)',currentNote:'below zero: discharge',voltage:'Voltage (V)',secs:'seconds from the first sign',cells:'Highest and lowest cell (V)',cellsNote:'the wider the band, the more apart',figures:'Extremes',readings:'Every reading',how:'How to get the log',
 howText:'Open the log of the ESP32 with "esphome logs", or in the ESPHome dashboard, and press the button that calls log_incidents(). Save the log and drop it on this page. It may hold anything else: only the lines of the recorder are used.',private:'Nothing leaves your computer: the file is read by this page only.',
 none:'There are no incidents in that text. Look for lines such as 01-1;-12.4;-95.1;51.20;…',bank:'BMS',inc:'Incident',example:'Simulated example, not a real battery',noTime:'Unknown date',
-reasons:['Overcurrent','About to cut off','New alarm','Discharge off','Charge off','No answer','Incident in another BMS','Recorded by hand'],alarmOff:'alarm over',alarm:'alarm',dOff:'discharge switched off',dOn:'discharge switched on again',cOff:'charge switched off',cOn:'charge switched on again',first:'recording starts',noneEv:'No alarms and no switches changed in this minute.',
+reasons:['Overcurrent','About to cut off','New alarm','Discharge off','Charge off','No answer','Incident in another BMS','Recorded by hand'],alarmOff:'alarm over',alarm:'alarm',dOff:'discharge switched off',dOn:'discharge switched on again',cOff:'charge switched off',cOn:'charge switched on again',first:'recording starts',noneEv:'No alarms, and no switch has changed.',
 tCut:(b,a)=>`BMS ${b} cut off its discharge, with a peak of ${a} A`,tChg:(b,a)=>`BMS ${b} cut off its charge, with a peak of ${a} A`,tAlarm:(b,n)=>`BMS ${b}: ${n}`,tOver:(b,a)=>`BMS ${b} went up to ${a} A, without a cut-off`,tLost:b=>`BMS ${b} stopped answering`,tHand:'One minute of your batteries, recorded by hand',tOther:'One minute of your batteries',
-cols:['BMS','Peak A','Lowest V','Highest cell','Lowest cell','Most apart (mV)','SOC %'],rcols:['BMS','s','A','V','Highest cell','Lowest cell','SOC %','Charge','Discharge','Alarms'],on:'on',off:'off',n:(k,s)=>`${k} readings, ${s} s.`,other:'Español'},
+cols:['BMS','Peak A','Lowest V','Highest cell','Lowest cell','Most apart (mV)','SOC %'],rcols:['BMS','s','A','V','Highest cell','Lowest cell','SOC %','Charge','Discharge','Alarms'],on:'on',off:'off',n:(k,s)=>`${k} readings, ${s} s.`,other:'Español',live:'Live',secsNow:'seconds, 0 is now',noLink:'The ESP32 does not answer. Trying again…',offline:'No answer from the BMS',tNow:(a,n)=>a<-1?`${n} ${n>1?'batteries give':'battery gives'} ${(-a).toFixed(0)} A`:a>1?`${n} ${n>1?'batteries take':'battery takes'} ${a.toFixed(0)} A`:'The batteries are at rest',tLeft:(b,s)=>`BMS ${b} cuts off in ${s} s`,chg:'charge',dis:'discharge',cell:'Cell',apart:'apart',cellHelp:'▲ highest, ▼ lowest. mΩ: extra resistance over the median cell, a loose connection when it is high.'},
 es:{open:'Abrir un registro',paste:'Pegar un registro',pasteHere:'Pega aquí las líneas del registro de ESPHome',read:'Dibujar',events:'Qué pasó',current:'Corriente (A)',currentNote:'bajo cero: descarga',voltage:'Tensión (V)',secs:'segundos desde el primer indicio',cells:'Celda más alta y más baja (V)',cellsNote:'cuanto más ancha la banda, más separadas',figures:'Valores extremos',readings:'Todas las lecturas',how:'Cómo conseguir el registro',
 howText:'Abre el registro del ESP32 con «esphome logs» o en el panel de ESPHome y pulsa el botón que llama a log_incidents(). Guarda el registro y arrástralo a esta página. Puede contener otras cosas: solo se usan las líneas de la caja negra.',private:'Nada sale de tu ordenador: solo esta página lee el archivo.',
 none:'En ese texto no hay incidentes. Busca líneas como 01-1;-12.4;-95.1;51.20;…',bank:'BMS',inc:'Incidente',example:'Ejemplo simulado, no es una batería real',noTime:'Fecha desconocida',
-reasons:['Exceso de corriente','A punto de cortar','Alarma nueva','Descarga cortada','Carga cortada','Sin respuesta','Incidente en otro BMS','Grabado a mano'],alarmOff:'fin de la alarma',alarm:'alarma',dOff:'descarga cortada',dOn:'descarga conectada otra vez',cOff:'carga cortada',cOn:'carga conectada otra vez',first:'empieza la grabación',noneEv:'Ni alarmas ni interruptores cambiados en este minuto.',
+reasons:['Exceso de corriente','A punto de cortar','Alarma nueva','Descarga cortada','Carga cortada','Sin respuesta','Incidente en otro BMS','Grabado a mano'],alarmOff:'fin de la alarma',alarm:'alarma',dOff:'descarga cortada',dOn:'descarga conectada otra vez',cOff:'carga cortada',cOn:'carga conectada otra vez',first:'empieza la grabación',noneEv:'Ni alarmas ni cambios en los interruptores.',
 tCut:(b,a)=>`El BMS ${b} cortó la descarga, con un pico de ${a} A`,tChg:(b,a)=>`El BMS ${b} cortó la carga, con un pico de ${a} A`,tAlarm:(b,n)=>`BMS ${b}: ${n}`,tOver:(b,a)=>`El BMS ${b} llegó a ${a} A, sin cortar`,tLost:b=>`El BMS ${b} dejó de contestar`,tHand:'Un minuto de tus baterías, grabado a mano',tOther:'Un minuto de tus baterías',
-cols:['BMS','Pico A','V mínima','Celda más alta','Celda más baja','Separación máx. (mV)','SOC %'],rcols:['BMS','s','A','V','Celda más alta','Celda más baja','SOC %','Carga','Descarga','Alarmas'],on:'sí',off:'no',n:(k,s)=>`${k} lecturas, ${s} s.`,other:'English'}};
+cols:['BMS','Pico A','V mínima','Celda más alta','Celda más baja','Separación máx. (mV)','SOC %'],rcols:['BMS','s','A','V','Celda más alta','Celda más baja','SOC %','Carga','Descarga','Alarmas'],on:'sí',off:'no',n:(k,s)=>`${k} lecturas, ${s} s.`,other:'English',live:'En vivo',secsNow:'segundos, 0 es ahora',noLink:'El ESP32 no contesta. Reintentando…',offline:'El BMS no contesta',tNow:(a,n)=>a<-1?`${n>1?'Las baterías dan':'La batería da'} ${(-a).toFixed(0)} A`:a>1?`${n>1?'Las baterías reciben':'La batería recibe'} ${a.toFixed(0)} A`:'Las baterías están en reposo',tLeft:(b,s)=>`El BMS ${b} corta en ${s} s`,chg:'carga',dis:'descarga',cell:'Celda',apart:'de separación',cellHelp:'▲ la más alta, ▼ la más baja. mΩ: resistencia de más sobre la celda mediana; si es alta, conexión floja.'}};
 const ALARMS=['Wire resistance','MOS overtemperature','Cell quantity','Current sensor error','Cell OVP','Battery OVP','Charge OCP','Charge SCP','Charge OTP','Charge UTP','CPU aux comm error','Cell UVP','Battery UVP','Discharge OCP','Discharge SCP','Discharge OTP','Charge MOS','Discharge MOS','GPS disconnected','Modify password in time','Discharge on failed','Battery overtemperature','Temperature sensor anomaly','PLC module anomaly','SCP release failed','Discharge OCP II','Discharge OCP III','Discharge UTP','GPS remote lock'];
 const $=i=>document.getElementById(i),el=(n,t,c)=>{const e=document.createElement(n);if(t!=null)e.textContent=t;if(c)e.className=c;return e};
 const svgEl=(n,a,t)=>{const e=document.createElementNS('http://www.w3.org/2000/svg',n);for(const k in a)e.setAttribute(k,a[k]);if(t!=null)e.textContent=t;return e};
@@ -87,8 +92,11 @@ function parse(text){
     if(!recs.has(k))recs.set(k,{bank:parseInt(m[1],16),number:+m[2],epoch:0,reasons:0,rows:[]});
     recs.get(k).rows.push({t:+m[3],a:+m[4],v:+m[5],hi:+m[6],lo:+m[7],soc:+m[8],chg:+m[9],dis:+m[10],al:parseInt(m[11],16)});
   }
+  return group([...recs.values()]);
+}
+function group(recs){
   const out=[];
-  for(const r of [...recs.values()].filter(r=>r.rows.length).sort((a,b)=>a.epoch-b.epoch||a.number-b.number)){
+  for(const r of recs.filter(r=>r.rows.length).sort((a,b)=>a.epoch-b.epoch||a.number-b.number)){
     // The BMSs of one battery record the same moment, a second apart at most
     const g=r.epoch?out.find(g=>g.epoch&&r.epoch-g.epoch<=2&&!g.banks.some(b=>b.bank===r.bank)):null;
     if(g){const d=r.epoch-g.epoch;r.rows.forEach(x=>x.t+=d);g.banks.push(r)}else out.push({epoch:r.epoch,number:r.number,banks:[r]});
@@ -116,7 +124,7 @@ function events(g){
   return ev.sort((a,b)=>a.t-b.t||a.bank-b.bank);
 }
 function finding(g){
-  const L=T[lang],off=k=>g.banks.find(b=>b.rows.some((r,i)=>i&&b.rows[i-1][k]&&!r[k]));let b;
+  const L=T[lang];if(g.live)return liveTitle(g);const off=k=>g.banks.find(b=>b.rows.some((r,i)=>i&&b.rows[i-1][k]&&!r[k]));let b;
   const before=(b,k)=>{const i=b.rows.findIndex((r,i)=>i&&b.rows[i-1][k]&&!r[k]);return Math.abs(peak(b.rows.slice(0,i))).toFixed(1)};
   if(b=off('dis'))return L.tCut(b.bank,before(b,'dis'));if(b=off('chg'))return L.tChg(b.bank,before(b,'chg'));
   const seen=b=>b.rows.reduce((x,r,i)=>i?x|(r.al&~b.rows[i-1].al):x,0);
@@ -128,7 +136,7 @@ const shown=()=>groups[at].banks.filter(b=>!hidden.has(b.bank));
 const ticks=(a,b,n)=>{const r=(b-a)/n,p=10**Math.floor(Math.log10(r)),s=[1,2,5,10].map(x=>x*p).find(x=>x>=r),o=[];for(let v=Math.ceil(a/s-1e-9)*s;v<=b+1e-9;v+=s)o.push(+v.toFixed(6));return[o,Math.max(0,-Math.floor(Math.log10(s)+1e-9))]};
 let scale=null;
 function draw(){
-  const g=groups[at],B=shown(),evs=events(g).filter(e=>!hidden.has(e.bank)),all=g.banks.flatMap(b=>b.rows),x0=Math.min(...all.map(r=>r.t)),x1=Math.max(...all.map(r=>r.t),x0+1);
+  const g=groups[at];if(!g)return;const B=shown(),evs=events(g).filter(e=>!hidden.has(e.bank)),all=g.banks.flatMap(b=>b.rows),x0=Math.min(...all.map(r=>r.t)),x1=Math.max(...all.map(r=>r.t),x0+1);
   [['a'],['v'],['hi','lo']].forEach((keys,c)=>{
     const s=$('c'+c),W=s.clientWidth,H=s.clientHeight,l=48,r=12,t=22,bt=26;s.replaceChildren();if(!W)return;
     const vals=B.flatMap(b=>b.rows.flatMap(q=>keys.map(k=>q[k])));if(!vals.length)return;
@@ -146,10 +154,10 @@ function draw(){
     s.setAttribute('aria-label',T[lang][['current','voltage','cells'][c]]);
   });
 }
-let cur=0;
+let cur=0,buttons='';
 function point(t,x,y){
   if(!scale)return;cur=Math.min(scale.x1,Math.max(scale.x0,t));const tip=$('tip');tip.replaceChildren();const L=T[lang];
-  const near=shown().map(b=>[b,b.rows.reduce((p,r)=>Math.abs(r.t-cur)<Math.abs(p.t-cur)?r:p)]);if(!near.length)return;
+  const near=shown().filter(b=>b.rows.length).map(b=>[b,b.rows.reduce((p,r)=>Math.abs(r.t-cur)<Math.abs(p.t-cur)?r:p)]);if(!near.length)return;
   const snap=near.reduce((p,n)=>Math.abs(n[1].t-cur)<Math.abs(p-cur)?n[1].t:p,1e9);
   tip.append(el('div',(snap>0?'+':'')+snap.toFixed(1)+' s','soft'));
   for(const [b,r] of near){const d=el('div'),k=el('span',null,'key');k.style.background=color(b.bank);d.append(k,el('b',`${r.a.toFixed(1)} A  ·  ${r.v.toFixed(2)} V  ·  ${r.lo.toFixed(3)}–${r.hi.toFixed(3)} V`),el('span',`${L.bank} ${b.bank}`,'soft'));tip.append(d);if(r.al)tip.append(el('div',names(r.al)))}
@@ -158,19 +166,20 @@ function point(t,x,y){
 }
 const leave=()=>{$('tip').hidden=true;document.querySelectorAll('.cross').forEach(c=>c.setAttribute('visibility','hidden'))};
 function render(){
-  const L=T[lang],g=groups[at];document.documentElement.lang=lang;document.querySelectorAll('[data-t]').forEach(e=>e.textContent=L[e.dataset.t]);$('lang').textContent=L.other;
+  const L=T[lang],g=groups[at];if(!g)return;document.documentElement.lang=lang;document.querySelectorAll('[data-t]').forEach(e=>e.textContent=L[e.dataset.t]);$('lang').textContent=L.other;$('live').hidden=!g.live;if(g.live){document.querySelector('[data-t=secs]').textContent=L.secsNow;liveCards(g)}
   const all=g.banks.flatMap(b=>b.rows),span=Math.max(...all.map(r=>r.t))-Math.min(...all.map(r=>r.t));
-  const date=x=>x.epoch?new Date(x.epoch*1000).toLocaleString(lang,{dateStyle:'medium',timeStyle:'medium'}):L.noTime;
+  const date=x=>x.live?L.live:x.epoch?new Date(x.epoch*1000).toLocaleString(lang,{dateStyle:'medium',timeStyle:'medium'}):L.noTime;
   $('when').textContent=g.epoch===EXAMPLE?L.example:date(g);$('title').textContent=finding(g);$('sub').textContent=L.n(all.length,span.toFixed(0));
-  $('incidents').hidden=groups.length<2;$('incidents').replaceChildren(...groups.map((x,i)=>{const b=el('button',x.epoch===EXAMPLE?L.example:date(x));b.setAttribute('aria-pressed',i===at);b.onclick=()=>{at=i;render()};return b}));
-  $('banks').replaceChildren(...g.banks.map(x=>{const b=el('button'),k=el('span',null,'key');k.style.background=color(x.bank);b.append(k,`${L.bank} ${x.bank}`);b.setAttribute('aria-pressed',!hidden.has(x.bank));b.onclick=()=>{hidden.has(x.bank)?hidden.delete(x.bank):hidden.add(x.bank);render()};return b}));
+  const now=[lang,at,[...hidden],groups.map(date),g.banks.map(b=>b.bank)].join('|');$('incidents').hidden=groups.length<2;if(now!==buttons){buttons=now;$('incidents').replaceChildren(...groups.map((x,i)=>{const b=el('button',x.epoch===EXAMPLE?L.example:date(x));b.setAttribute('aria-pressed',i===at);b.onclick=()=>{at=i;render()};return b}));
+  $('banks').replaceChildren(...g.banks.map(x=>{const b=el('button'),k=el('span',null,'key');k.style.background=color(x.bank);b.append(k,`${L.bank} ${x.bank}`);b.setAttribute('aria-pressed',!hidden.has(x.bank));b.onclick=()=>{hidden.has(x.bank)?hidden.delete(x.bank):hidden.add(x.bank);render()};return b}))}
   const ev=events(g).filter(e=>!hidden.has(e.bank));$('events').replaceChildren(...(ev.length?ev.map((e,i)=>{const li=el('li');li.append(el('i',i+1),el('b',(e.t>0?'+':'')+e.t.toFixed(1)+' s'),el('span',`${L.bank} ${e.bank}: ${e.text}`));return li}):[el('p',L.noneEv,'soft')]));
+  if(g.live&&!$('all').parentNode.open)$('rows').replaceChildren();
   const table=(t,h,rows)=>{const tr=(c,n)=>{const r=el('tr');c.forEach(x=>r.append(el(n,x)));return r};t.replaceChildren(tr(h,'th'),...rows.map(r=>tr(r,'td')))};
-  table($('figures'),L.cols,shown().map(b=>[`${L.bank} ${b.bank}`,peak(b.rows).toFixed(1),Math.min(...b.rows.map(r=>r.v)).toFixed(2),Math.max(...b.rows.map(r=>r.hi)).toFixed(3),Math.min(...b.rows.map(r=>r.lo)).toFixed(3),Math.round(Math.max(...b.rows.map(r=>r.hi-r.lo))*1000),b.rows.at(-1).soc]));
-  table($('rows'),L.rcols,shown().flatMap(b=>b.rows.map(r=>[b.bank,r.t.toFixed(1),r.a.toFixed(1),r.v.toFixed(2),r.hi.toFixed(3),r.lo.toFixed(3),r.soc,r.chg?L.on:L.off,r.dis?L.on:L.off,names(r.al)||'–'])));
-  leave();draw();
+  table($('figures'),L.cols,shown().filter(b=>b.rows.length).map(b=>[`${L.bank} ${b.bank}`,peak(b.rows).toFixed(1),Math.min(...b.rows.map(r=>r.v)).toFixed(2),Math.max(...b.rows.map(r=>r.hi)).toFixed(3),Math.min(...b.rows.map(r=>r.lo)).toFixed(3),Math.round(Math.max(...b.rows.map(r=>r.hi-r.lo))*1000),b.rows.at(-1).soc]));
+  if(!g.live||$('all').parentNode.open)table($('rows'),L.rcols,shown().flatMap(b=>b.rows.map(r=>[b.bank,r.t.toFixed(1),r.a.toFixed(1),r.v.toFixed(2),r.hi.toFixed(3),r.lo.toFixed(3),r.soc,r.chg?L.on:L.off,r.dis?L.on:L.off,names(r.al)||'–'])));
+  if(!g.live)leave();draw();
 }
-function load(text){const g=parse(text);if(!g.length){$('msg').textContent=T[lang].none;return}$('msg').textContent='';groups=g;at=g.length-1;hidden.clear();$('paste').hidden=true;render()}
+function load(text){const g=parse(text);if(groups[0]?.live)g.unshift(groups[0]);if(g.length===1&&g[0].live)g.length=0;if(!g.length){$('msg').textContent=T[lang].none;return}$('msg').textContent='';groups=g;at=g.length-1;hidden.clear();$('paste').hidden=true;render()}
 const readFile=f=>f&&f.text().then(t=>load(t));
 $('file').onchange=e=>{readFile(e.target.files[0]);e.target.value=''};
 $('pasteBtn').onclick=()=>{$('paste').hidden=!$('paste').hidden;if(!$('paste').hidden)$('text').focus()};$('read').onclick=()=>load($('text').value);
@@ -182,7 +191,62 @@ for(const i of [0,1,2]){const s=$('c'+i);
   s.onpointermove=move;s.onpointerdown=move;s.onpointerleave=leave;s.onblur=leave;
   const key=d=>{const b=s.getBoundingClientRect();const t=Math.min(scale.x1,Math.max(scale.x0,cur+d));point(t,b.left+scale.X(t),b.top+60)};
   s.onfocus=()=>{if(s.matches(':focus-visible'))key(0)};s.onkeydown=e=>{const d={ArrowLeft:-.5,ArrowRight:.5}[e.key];if(d){e.preventDefault();key(d)}}}
-load(demo());
+// In the ESP32: /jk/live gives the state of the BMSs and /jk/incident a record as saved (see IncidentRecorder)
+const WINDOW=300;let failed=0,kept=new Map();
+function liveTitle(g){
+  const L=T[lang],on=g.now.filter(b=>b.on),b=g.now.find(b=>b.left!=null)||0;
+  if(b)return L.tLeft(b.a,b.left);const al=on.find(b=>b.al);if(al&&names(al.al))return L.tAlarm(al.a,names(al.al));
+  const lost=g.now.find(b=>!b.on);return lost?L.tLost(lost.a):L.tNow(on.reduce((s,b)=>s+(b.i||0),0),on.length);
+}
+function liveCards(g){
+  const L=T[lang];$('live').replaceChildren(...g.now.filter(b=>!hidden.has(b.a)).map(b=>{
+    const p=el('section',null,'panel'),h=el('h2'),k=el('span',null,'key');k.style.background=color(b.a);h.append(k,` ${L.bank} ${b.a}`);p.append(h);
+    if(!b.on){p.append(el('p',L.offline,'warn'));return p}
+    const f=(v,d,u)=>v==null?'–':v.toFixed(d)+u;p.append(el('p',f(b.i,1,' A'),'big'));
+    const w=b.v!=null&&b.i!=null?` · ${(b.v*b.i).toFixed(0)} W`:'';p.append(el('p',`${f(b.v,2,' V')}${w} · SOC ${f(b.soc,0,' %')} · ${f(b.tmax,1,' °C')}`));
+    p.append(el('p',`${L.chg}: ${b.sw&1?L.on:L.off} · ${L.dis}: ${b.sw&2?L.on:L.off}`,(b.sw&3)===3?'soft':'warn'));if(names(b.al))p.append(el('p',names(b.al),'warn'));
+    const used=b.c.filter(c=>c>0),hi=Math.max(...used),lo=Math.min(...used);if(!used.length)return p;
+    const box=el('div',null,'cells');b.c.forEach((c,i)=>{if(!c)return;const edge=hi>lo&&(c===hi?' ▲':c===lo?' ▼':''),d=el('div',null,edge?'edge':'');d.append(el('span',`${i+1}${edge||''}`,'soft'),el('b',(c/1000).toFixed(3)),el('span',b.x[i]==null?'':`${b.x[i].toFixed(2)} mΩ`,'soft'));box.append(d)});
+    p.append(box,el('p',`${hi-lo} mV ${L.apart}. ${L.cellHelp}`,'soft'));return p}));
+}
+function record(buf,bank){
+  const d=new DataView(buf),u16=o=>d.getUint16(o,true),SIZE=16,START=28,MAX=Math.floor((buf.byteLength-START)/SIZE),time=u16(22),next=u16(24),count=u16(26),rows=[];
+  for(let i=0;i<count;i++){const o=START+(next+MAX-count+i)%MAX*SIZE,s=d.getUint8(o+15);
+    rows.push({t:((u16(o+4)-time)<<16>>16)/10,a:d.getInt16(o+6,true)/10,v:u16(o+8)/100,hi:u16(o+10)/1000,lo:u16(o+12)/1000,soc:d.getUint8(o+14),chg:s&1,dis:s>>1&1,al:d.getUint32(o,true)})}
+  return{bank,number:d.getUint32(12,true),epoch:Number(d.getBigInt64(0,true)),reasons:u16(20),rows};
+}
+const wait=ms=>new Promise(r=>setTimeout(r,ms)),get=u=>fetch(u,{cache:'no-store',signal:AbortSignal.timeout(5000)});
+async function incidents(now){
+  let news=false;
+  for(const b of now)for(let n=b.inc;n>0&&n>b.inc-3;n--){
+    const id=b.a+'-'+n,old=kept.get(id);
+    // It grows for 20 s after its last reason: the newest one is read again
+    if(old&&(old.done||Date.now()-old.read<30000))continue;
+    for(let i=0;i<8;i++){const r=await get(`/jk/incident?bms=${b.a}&n=${n}`);if(r.status===202){await wait(400);continue}
+      if(r.ok){const x=record(await r.arrayBuffer(),b.a);kept.set(id,{x,done:!!old,read:Date.now()});news=true}else kept.set(id,{done:true,read:0});break}
+  }
+  if(!news)return;
+  const was=groups[at],g=group([...kept.values()].filter(k=>k.x).map(k=>({...k.x,rows:k.x.rows.map(r=>({...r}))})));
+  groups=[groups[0],...g.reverse()];at=was.live?0:Math.max(0,groups.findIndex(x=>x.epoch===was.epoch&&x.number===was.number));render();
+}
+async function live(first){
+  if(document.hidden)return true;
+  let r;try{r=await get('/jk/live');if(r.status===202)return true;if(!r.ok)throw 0;r=(await r.json()).bms}catch(e){if(!first&&++failed>2)$('msg').textContent=T[lang].noLink;return false}
+  if(failed>2)$('msg').textContent='';failed=0;
+  let g=groups[0];if(!g?.live){groups=[g={live:true,epoch:0,number:0,banks:[],now:r}];at=0}
+  const t=performance.now()/1000;g.now=r;
+  for(const b of r){let k=g.banks.find(x=>x.bank===b.a);if(!k)g.banks.push(k={bank:b.a,number:0,epoch:0,reasons:0,rows:[]});
+    const c=b.c.filter(c=>c>0);if(b.on&&b.v!=null&&b.i!=null&&c.length)k.rows.push({at:t,a:b.i,v:b.v,hi:Math.max(...c)/1000,lo:Math.min(...c)/1000,soc:b.soc,chg:b.sw&1,dis:b.sw>>1&1,al:b.al});
+    k.rows=k.rows.filter(x=>t-x.at<WINDOW);k.rows.forEach(x=>x.t=x.at-t)}
+  if(at===0&&g.banks.some(b=>b.rows.length))render();
+  return r;
+}
+async function start(){
+  // From a file, or in another web page, it is only the viewer
+  if(!/^\/(jk)?$/.test(location.pathname)||!location.protocol.startsWith('http')||!(await live(true)))return load(demo());
+  let busy=false;for(;;){await wait(1000);const r=await live();if(Array.isArray(r)&&!busy){busy=true;incidents(r).catch(()=>{}).finally(()=>busy=false)}}
+}
+start();
 const ro=new ResizeObserver(()=>draw());ro.observe($('c0'));
 }
 </script></body></html>

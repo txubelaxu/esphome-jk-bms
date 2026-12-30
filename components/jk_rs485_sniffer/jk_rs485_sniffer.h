@@ -1,5 +1,6 @@
 #pragma once
 
+#include "bms_snapshot.h"
 #include "discharge_relief.h"
 #include "reply_time.h"
 #include <deque>
@@ -148,6 +149,7 @@ class JkRS485Sniffer : public uart::UARTDevice, public output::TalkPin, public C
   // The same for the short reads
   uint32_t get_live_received() const { return this->live_received_; }
   uint32_t get_live_unanswered() const { return this->live_unanswered_; }
+  const std::vector<JkRS485SnifferDevice *> &get_devices() const { return this->devices_; }
   void report_incident(const JkRS485SnifferDevice *origin);
   const ReplyTime &get_live_reply_time() const { return this->live_reply_time_; }
   const std::string &get_last_failed_write() const { return this->last_failed_write_; }
@@ -300,6 +302,10 @@ class JkRS485SnifferDevice {
   virtual uint8_t get_address() const { return 0xFF; }
   // Something worth recording happened in another BMS
   virtual void on_incident_elsewhere() {}
+  // For the panel of jk_rs485_web. False: nothing to show
+  virtual bool get_snapshot(BmsSnapshot *snapshot) const { return false; }
+  // A recorded incident, as saved in flash (see IncidentRecorder::Record)
+  virtual bool load_incident(uint32_t number, std::vector<uint8_t> *raw) { return false; }
   // A write to this register is confirmed by the settings that the BMS reports
   virtual void on_write_verified(uint16_t reg) {}
   // Seconds over its discharge limit, discharge current and limit (A). False when not known

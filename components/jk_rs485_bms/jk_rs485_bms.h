@@ -709,6 +709,8 @@ class JkRS485Bms : public PollingComponent, public jk_rs485_sniffer::JkRS485Snif
   void on_safe_shutdown() override;
   void loop() override;
   void on_incident_elsewhere() override { this->incident_(IncidentRecorder::OTHER_BMS); }
+  bool get_snapshot(jk_rs485_sniffer::BmsSnapshot *snapshot) const override;
+  bool load_incident(uint32_t number, std::vector<uint8_t> *raw) override;
   void set_last_incident_text_sensor(text_sensor::TextSensor *sensor) { this->last_incident_text_sensor_ = sensor; }
   // Saves the last minute now, as if something had happened
   void record_incident() { this->incident_(IncidentRecorder::ASKED); }
@@ -825,6 +827,9 @@ class JkRS485Bms : public PollingComponent, public jk_rs485_sniffer::JkRS485Snif
   uint16_t incident_line_to_log_{0};
   uint32_t incident_alarms_{0};
   uint16_t cell_max_mv_{0}, cell_min_mv_{0};  // of the last complete frame
+  uint16_t cell_mv_[32]{};
+  uint8_t last_soc_{0};
+  float temperature_max_{NAN};
   uint8_t switches_{0};                       // bit 0: charge on, bit 1: discharge on
   uint8_t incident_switches_{0};
   bool incident_known_{false};  // the two above hold a previous reading
@@ -832,6 +837,7 @@ class JkRS485Bms : public PollingComponent, public jk_rs485_sniffer::JkRS485Snif
 
   void watch_overcurrent_(float current);
   float last_current_{0};
+  float last_voltage_{NAN};
   OvercurrentWatch charge_overcurrent_;
   OvercurrentWatch discharge_overcurrent_;
   float overcurrent_left_{NAN};  // last published

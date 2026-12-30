@@ -47,5 +47,6 @@ jobs:
         run: |
           esphome compile tests/rs485_build/minimal.yaml
           esphome compile tests/rs485_build/entities.yaml
+          esphome compile tests/rs485_build/panel.yaml
       - name: Build an example
         run: esphome -s external_components_source ./components compile esp32-S3-example-jkpb-rs485_0master_2slaves.yaml

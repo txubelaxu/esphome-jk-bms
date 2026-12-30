@@ -530,6 +530,7 @@ void JkRS485Bms::publish_cell_extra_resistance_(bool available) {
 void JkRS485Bms::publish_electrical_values_(float voltage, float current) {
   this->publish_state_(this->battery_voltage_sensor_, voltage);
   this->last_current_ = current;
+  this->last_voltage_ = voltage;
   this->publish_state_(this->battery_current_sensor_, current);
   // The power reported by the BMS is unsigned
   const float power = voltage * current;
@@ -621,8 +622,43 @@ void JkRS485Bms::watch_overcurrent_(float current) {
   }
 }
 
+bool JkRS485Bms::get_snapshot(jk_rs485_sniffer::BmsSnapshot *snapshot) const {
+  snapshot->address = this->address_;
+  snapshot->last_incident = this->incidents_ != nullptr ? this->incidents_->record().number : 0;
+  snapshot->online = this->online_;
+  if (!this->online_)
+    return true;
+  snapshot->voltage = this->last_voltage_;
+  snapshot->current = this->last_current_;
+  snapshot->soc = this->last_soc_;
+  snapshot->alarms = this->errors_bitmask_;
+  snapshot->switches = this->switches_;
+  snapshot->temperature_max = this->temperature_max_;
+  if (this->charge_overcurrent_.counting() || this->discharge_overcurrent_.counting())
+    snapshot->overcurrent_left = this->overcurrent_left_;
+  snapshot->cells = std::min<uint8_t>(this->settings_cell_count_, 32);
+  for (uint8_t i = 0; i < snapshot->cells; i++) {
+    snapshot->cell_mv[i] = this->cell_mv_[i];
+    snapshot->extra_milliohm[i] =
+        this->cell_extra_resistance_.ready() ? this->cell_extra_resistance_.milliohm(i) : NAN;
+  }
+  return true;
+}
+
+bool JkRS485Bms::load_incident(uint32_t number, std::vector<uint8_t> *raw) {
+  if (this->incidents_ == nullptr)
+    return false;
+  std::unique_ptr<IncidentRecorder::Record> record(new IncidentRecorder::Record());
+  if (!this->incident_prefs_[number % INCIDENTS].load(record.get()) || !record->valid() || record->number != number)
+    return false;
+  const auto *bytes = reinterpret_cast<const uint8_t *>(record.get());
+  raw->assign(bytes, bytes + sizeof(*record));
+  return true;
+}
+
 // Every reading of a BMS that is online, with the cells and switches of its last complete frame
 void JkRS485Bms::record_sample_(float voltage, float current, uint8_t soc) {
+  this->last_soc_ = soc;
   if (this->incidents_ == nullptr || !this->online_)
     return;
   IncidentRecorder::Sample sample{};
@@ -1008,6 +1044,7 @@ void JkRS485Bms::decode_jk02_cell_info_(const std::vector<uint8_t> &data) {
   for (uint8_t i = 0; i < cells; i++) {
     cell_voltage    = uint16_to_float(&data[i * 2 + 6]) / 1000.0f;              //(float) jk_get_16bit(i * 2 + 6) * 0.001f;
     cell_resistance = uint16_to_float(&data[(i * 2 + 64 + offset)]) / 1000.0f;  //(float) jk_get_16bit(i * 2 + 64 + offset) * 0.001f;
+    this->cell_mv_[i] = std::lround(cell_voltage * 1000);
     if (cell_voltage > 0){
       cell_count_real++;
       if (cell_voltage < cell_voltage_min) {
@@ -1130,10 +1167,12 @@ void JkRS485Bms::decode_jk02_cell_info_(const std::vector<uint8_t> &data) {
 
   // 130 [156 = 130+26]   2   0xBE 0x00              Temperature Sensor 1  0.1          °C
   temp_param_value=int16_to_float(&data[130+offset]) / 10.0f;
+  this->temperature_max_ = temp_param_value;
   this->publish_state_(this->temperatures_[0].temperature_sensor_,temp_param_value);
 
   // 132 [158 = 132+26]   2   0xBF 0x00              Temperature Sensor 2  0.1          °C
   temp_param_value=int16_to_float(&data[132+offset]) / 10.0f;
+  this->temperature_max_ = std::max(this->temperature_max_, temp_param_value);
   this->publish_state_(this->temperatures_[1].temperature_sensor_,temp_param_value);
 
   // 134 [160=134+26]  2   0xD2        Alarms      bit

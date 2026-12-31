@@ -22,6 +22,7 @@ ESPHome components to monitor and control Jikong Battery Management Systems (JK-
 ### Find problems before they stop you
 
 - **[Badly connected cells](components/jk_rs485_bms/README.md#is-a-cell-badly-connected)**: how much more resistance each cell shows than the others, in mΩ, measured in normal use. It points to the nut or busbar to check.
+- **[A bank that gets worse](components/jk_rs485_bms/README.md#is-a-bank-getting-worse)**: the internal resistance of each bank, in mΩ, measured each time that the current jumps. The BMS does not give it. If it goes up over the months, the bank is ageing or a connection is getting loose.
 - **[Black box](components/jk_rs485_bms/README.md#recorder-of-incidents)**: the last minute before an alarm or a cut-off, saved in the ESP32. It survives a restart.
 - **[Countdown to the cut-off](components/jk_rs485_bms/README.md#countdown-to-the-overcurrent-cut-off)**: the seconds left before a BMS disconnects because of overcurrent.
 - **[Watch of the settings](components/jk_rs485_bms/README.md#watch-of-the-settings)**: a warning when a setting is changed outside of the ESP, or is not the same in all the BMSs.
@@ -66,6 +67,7 @@ Every change of the code is also checked automatically: tests on a simulated bus
 1. Connect the RS485-2 port of the BMSs to a TTL to RS-485 converter: [which port](components/jk_rs485_bms/README.md#which-port-and-which-address) and [wiring](components/jk_rs485_bms/README.md#schematics).
 2. Choose an example: [2 BMSs](esp32-S3-example-jkpb-rs485_0master_2slaves.yaml) or [7 BMSs](esp32-S3-example-jkpb-rs485_0master_7slaves.yaml), for ESP32-S3.
 3. Adjust the pins, and the addresses to the DIP switches of your BMSs.
+4. For the inverter, use them with [YamBMS](https://github.com/txubelaxu/esphome-yambms): it joins the BMSs and tells the inverter how to charge, over CAN.
 
 **[Full guide](components/jk_rs485_bms/README.md)** · **[What has changed](CHANGELOG.md)** · **[Versions](https://github.com/txubelaxu/esphome-jk-bms/releases)**
 
@@ -75,11 +77,13 @@ Every change of the code is also checked automatically: tests on a simulated bus
 
 ![Ranking of the cells by extra resistance, with sample data](components/jk_rs485_bms/home_assistant_dashboards/cells_ranking.png)
 
+**[An oscilloscope, the internal resistance and how the banks share the current](https://github.com/txubelaxu/esphome-yambms/tree/main/HomeAssistant_Dashboards/Victron_ESS_2xJK_Energy#analytics)**: part of the energy dashboard of YamBMS. Made for one installation, so the names have to be adapted.
+
 **[Your BMSs side by side](components/jk_rs485_bms/home_assistant_dashboards/bms_summary.yaml)**: every cell, with the highest and lowest voltage and resistance (Vmax, Vmin, Rmax, Rmin) marked.
 
 ![Summary of two BMSs, with sample data](components/jk_rs485_bms/home_assistant_dashboards/bms_summary.png)
 
-Sample data in both. Paste the file in a "Manual" card and change the names of your BMSs. They need [button-card](https://github.com/custom-cards/button-card).
+Sample data in both pictures. For these two, paste the file in a "Manual" card and change the names of your BMSs. They need [button-card](https://github.com/custom-cards/button-card).
 
 They show two different resistances. Rmax and Rmin come from the BMS and belong to the thin balance wires. The first dashboard uses the extra resistance that the ESP measures, which is the one of the busbars and their nuts.
 

@@ -1,62 +1,44 @@
-# esphome gathering info from multiple JK-PB BMSs usign RS485 internal network
+# Guide: all your JK-PB with one ESP32, over RS-485
 
-![GitHub stars](https://img.shields.io/github/stars/txubelaxu/esphome-jk-bms)
-![GitHub forks](https://img.shields.io/github/forks/txubelaxu/esphome-jk-bms)
-![GitHub watchers](https://img.shields.io/github/watchers/txubelaxu/esphome-jk-bms)
+One ESP reads and controls all the JK-PB that are joined by their RS485-2 ports, up to 16. The Bluetooth of the BMSs stays free for the phone. Use it at your own risk: the switches and numbers write to the BMS.
 
-ESPHome component to monitor a Jikong Battery Management System (JK-PB) via ESP SERIAL (UART-TTL) + SERIAL TO RS485 + ETHERNET CABLE
-In theory 1 ESP can gather information of every BMS in the RS485 network: MAX 16.
+**Start**: [what you need](#what-you-need) · [master or not](#who-is-the-master) · [port and address](#which-port-and-which-address) · [wiring](#schematics) · [installation](#installation) · [options](#options)
 
-The BMS bluetooth remains free to use with your mobile.
+**Faster**: [short reads](#short-reads-live_interval) · [faster readings](#faster-readings)
 
-## REMINDER
+**Find problems**: [badly connected cell](#is-a-cell-badly-connected) · [bank getting worse](#is-a-bank-getting-worse) · [countdown to the cut-off](#countdown-to-the-overcurrent-cut-off) · [recorder of incidents](#recorder-of-incidents) · [watch of the settings](#watch-of-the-settings) · [alarms](#alarms) · [bus](#is-the-bus-healthy)
 
-* Use this at your own risk
+**Good to know**: [settings that are refused](#settings-that-are-refused) · [SOC at 100%](#when-does-the-bms-set-its-soc-to-100) · [password](#the-password-of-the-bms) · [dashboards](#home-assistant-dashboards) · [panel in the ESP32](../jk_rs485_web/README.md) · [if it does not work](#debugging)
 
-## Supported devices
+## What you need
 
-JK-PBx models with software version `>=14.0` are using the implemented protocol and should be supported.
+* One or more JK-PB with software 14.0 or newer. Used every day with hardware 14A and software 14.26, and [@denveronly](https://github.com/denveronly) reported that hardware 15 with software 15.11 works.
+* An ESP32. An ESP8266 should work for the basic functions, but it has not been tested lately.
+* A TTL to RS-485 converter, better an isolated one.
+* A network cable: an RJ45 plug at one side, and three wires (A, B and GND) at the other.
+* [ESPHome](https://github.com/esphome/esphome/releases) 2026.12 or newer: the examples are built automatically with it.
 
-* JK-PB2A16S-20P, hw 14.XA, sw 14.20, using `JK02_32S` (reported by [@txubelaxu])
-* JK-PBx, hw 15.XA, sw 15.11, using `JK02_32S` (reported by [@denveronly])
+## Who is the master
 
-## Untested devices
+On an RS-485 bus one device asks, the master, and the others answer. The DIP switches of each BMS choose its address, and each address can be used only once.
 
-* JK-PB1A16S-20P, hw 15.XA,
+| | Mode 2: the ESP is the master | Mode 1: a BMS is the master |
+|---|---|---|
+| Addresses | all the BMSs from 1 to 15 | one BMS with 0, the others from 1 to 15 |
+| How it works | the ESP asks every BMS | the ESP listens to what the BMSs say, and asks the slaves for the little that is missing |
+| Speed | the one that you choose | the one of the BMS |
+| Short reads | yes | no |
+| Name, versions, RCV and RFV times | of all of them | not of the master |
 
-## Requirements
+**Mode 2 is the best choice.** You do not have to select it: the ESP is the master when it hears no other one, and stops if one appears. After changing an address, change it in the YAML too, but keep the name: Home Assistant keeps the history by name.
 
-* A recent [ESPHome](https://github.com/esphome/esphome/releases). The examples are built automatically with 2026.12 or newer.
-* Generic ESP32 or ESP8266 board
-* SERIAL TTL to RS485 converter
-* Ethernet type cable (one side with RJ45, the other side 3 wires: A, B and GND)
-
-
-# IMPORTANT THINGS ABOUT RS485:
-  * IN THEORY, IN A RS485 NETWORK ONE (ONLY ONE) DEVICE CAN BE THE MASTER.
-  * In a JK-RS485 internal netwok:
-     + the MASTER is the one that has 0x00 (address) Use DIP switches to assign this address.
-     + other BMSs connected to the JK-RS485 internal network need a different address. So: 0x01 or 0x02 or 0x03... or 0x0F
-     + each BMS in the network must have a different address. Use DIP switches to assign these addresses.
-
-The ESP with this code needs NO RS485 address to work.. But it needs a yaml file configured properly. The yaml content must be equal to the real situation of the amount of BMSs and their addresses in the network. How does ESP code work?
-
-MODE 1. If there is a JK-BMS acting as REAL MASTER (i.e. it has set 0x00 address), the code will be sniffing all the traffic in the network. The problem is that there is some information that is NEVER in the sniffed traffic information (device info frame type 03): device-name, hw version, sw version, password, RCV Time, RFV Time...
-So, periodically, ESP code will act as a PSEUDO-MASTER to try to get this information. It works for every slave device, but not for master device. At this moment, master device does NOT broadcast by itself the "frame type 03" info. And it does not answer to a "frame type 03" request sent by PSEUDO MASTER.
-
-MODE 2. If every JK-BMS are set as SLAVES (all of them), the ESP code will act as MASTER. So, if ESP code does not detect any REAL MASTER in the network, it will act as a MASTER. Remember to adapt DIP switches and the YAML (addresses) as well. Changing the addreses of the devices does not affect to the historic data gathered from that device, because the config is based on the NAME of the device and not on the address of the device. So, change the address, but not the name. In this mode, ESP will gather all the information (cell info, device settings and device info). If anytime, a REAL MASTER arrives to the network, ESP will detect it and will stop acting as MASTER.
-
-In any of the two modes ESP needs to SPEAK to the JK-RS485 internal network. That is why it needs a "SPEAKING PIN OUT" to direct a signal to the "TTL to RS485" converter. There are schematics below. It is not mandatory to connect this pin to gather some info. But if it is not connected it could not ask for some information, and it can not act as a MASTER. But the code should work in the same way until this version. Any way, connected or not, it must be a "talk pin" in the config.
-
-
-
+The ESP has no address. To speak, it uses the `talk_pin`, connected to DE and RE of the converter. If your converter changes the direction by itself, leave `talk_pin` out.
 
 ## Which port and which address
 
 - Use the **RS485-2** ports: the two on the right. Both carry the same bus, so one goes to the converter and the other to the next BMS.
 - The app has no option for the protocol of RS485-2. The BMS chooses it from its DIP switches: with an address from 1 to 15 it speaks `JK BMS RS485 Modbus V1.0`, the one that this component reads. Address 0 makes it the master.
 - Give each BMS a different address, and write the same ones in the YAML.
-- With all the BMSs from 1 to 15 the ESP is the master (mode 2), which is the best choice.
 
 If a BMS does not answer, check in this order: its DIP switches, A and B swapped, GND, and the address in the YAML.
 
@@ -184,7 +166,7 @@ jk_rs485_bms:
 | `live_interval` | `0s` (disabled) | 200 ms to 10 s | Short reads between the complete answers, see below |
 | `rx_timeout` | | | No longer used. Accepted so that old configurations stay valid |
 
-#### Short reads (`live_interval`)
+### Short reads (`live_interval`)
 
 > Works on two JK-PB2A16S20P (hardware 14A, software 14.26) on RS485-2, with the ESP as MASTER: read every 0.4 s instead of 1.1 s, none of 5,800 unanswered. The whole answer is there after 8 ms, 11 ms for 99 % of them and 17.8 ms at most. Not tested yet with other models or with many BMSs.
 
@@ -323,7 +305,7 @@ Reading faster also means more data for Home Assistant to store. A `throttle_ave
 
 ### Alarms
 
-`errors` is a text with the names of the active alarms. `errors_bitmask` has the same as a number, but a number of ESPHome only holds 24 bits exactly and the BMS uses 29. `errors_bitmask_hex` has all of them, as `0x` and 8 digits, or `Offline`. YamBMS reads this one in its newest versions.
+`errors` is a text with the names of the active alarms. `errors_bitmask` has the same as a number, but a number of ESPHome only holds 24 bits exactly and the BMS uses 29. `errors_bitmask_hex` has all of them, as `0x` and 8 digits, or `Offline`. YamBMS uses this one.
 
 ```yaml
 text_sensor:
@@ -411,10 +393,9 @@ sensor:
 
 For the changes you make to the settings there are also `get_writes_verified()`, `get_writes_retried()` and `get_writes_failed()`. Each change is read back from the BMS and sent again if it was lost.
 
-## TO DO
+## And the inverter?
 
-* Communication to INVERTER SYSTEM.
-
+These components only talk to the BMSs. [YamBMS](https://github.com/txubelaxu/esphome-yambms) uses them, joins the BMSs in parallel and tells the inverter how to charge, over CAN.
 
 ## Goodies
 

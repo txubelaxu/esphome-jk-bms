@@ -1,7 +1,7 @@
 substitutions:
   name: jk-bms
   device_description: "Monitor a JK-BMS (JK-PB series) via Modbus"
-  external_components_source: github://syssi/esphome-jk-bms@main
+  external_components_source: github://txubelaxu/esphome-jk-bms@main
   tx_pin: GPIO16
   rx_pin: GPIO17
 

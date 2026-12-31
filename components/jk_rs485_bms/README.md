@@ -368,6 +368,24 @@ sensor:
 - Expect about ±0.05 mΩ. Negative values are normal: that cell is better than the median one.
 - A cell clearly above the others has either a worse connection or more internal resistance. Check the nut, the busbar and the terminal, with the battery disconnected, and see whether the value goes down.
 
+### Is a bank getting worse?
+
+`battery_resistance` is the resistance of the whole bank as the BMS sees it: cells, busbars and terminals, in mΩ. When the current jumps from one steady value to another, the ESP compares the voltage before and after.
+
+```yaml
+sensor:
+  - platform: jk_rs485_bms
+    jk_rs485_bms_id: bms1
+    battery_resistance:
+      name: "Battery resistance"
+```
+
+- It needs a reading every 3 s or less: use [`live_interval`](#short-reads-live_interval), or `cell_info_interval: 1s` with `poll_interval: 100ms` and `bms_poll_gap: 500ms`. With fewer readings it stays unknown.
+- Only jumps of 8 A or more count, with the current steady for 6 s before and after. The value is the median of the last 40, and it appears after 5. With a normal use that takes hours, and the 40 about a day or two.
+- It is sent once a minute at most, and only after a new jump. It survives a restart, and `reset_cell_extra_resistance()` starts it again too.
+- Look at how it changes over the months, not at one value: it goes up with cold cells. The cable to the busbar where the banks are joined is not included.
+- With banks in parallel, each one takes a part of the current in proportion to 1 / resistance, cables included. That explains why one of them works more than the other.
+
 ### Is the bus healthy?
 
 These counters start at 0 when the ESP starts. Damaged answers or unanswered requests that keep growing point to the cable, the A/B polarity, the GND or times that are too short.

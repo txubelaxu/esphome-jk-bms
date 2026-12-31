@@ -8,6 +8,7 @@
 #include "../jk_rs485_sniffer/jk_rs485_sniffer.h"
 //#include "esphome/core/component.h"
 #include "esphome/core/preferences.h"
+#include "battery_resistance.h"
 #include "cell_extra_resistance.h"
 #include <memory>
 #include "incident_recorder.h"
@@ -182,6 +183,9 @@ class JkRS485Bms : public PollingComponent, public jk_rs485_sniffer::JkRS485Snif
   }
   void set_cell_extra_resistance_sensor(uint8_t cell, sensor::Sensor *cell_extra_resistance_sensor) {
     this->cell_extra_resistance_sensors_[cell] = cell_extra_resistance_sensor;
+  }
+  void set_battery_resistance_sensor(sensor::Sensor *battery_resistance_sensor) {
+    battery_resistance_sensor_ = battery_resistance_sensor;
   }
   void set_cell_extra_resistance_max_sensor(sensor::Sensor *cell_extra_resistance_max_sensor) {
     cell_extra_resistance_max_sensor_ = cell_extra_resistance_max_sensor;
@@ -764,6 +768,15 @@ class JkRS485Bms : public PollingComponent, public jk_rs485_sniffer::JkRS485Snif
   //IF I insert follow array of 4 elements (despite it is not used at all), the "0x01 address 3th cell voltage' problem goes away
   CellInfo cellsinfo_[4];
   CellInfo cells_[32];
+  BatteryResistance battery_resistance_;
+  uint32_t battery_resistance_published_{0};
+  uint32_t battery_resistance_saved_{0};
+  bool battery_resistance_changed_{false};  // since it was saved
+  bool battery_resistance_publish_{false};  // there is something new to publish
+  ESPPreferenceObject battery_resistance_pref_;
+  sensor::Sensor *battery_resistance_sensor_{nullptr};
+  void update_battery_resistance_(float voltage, float current);
+  void save_battery_resistance_();
   CellExtraResistance cell_extra_resistance_;
   uint32_t cell_extra_resistance_published_{0};
   uint32_t cell_extra_resistance_saved_{0};      // when

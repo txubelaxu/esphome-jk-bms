@@ -1,5 +1,5 @@
 // The real sniffer and BMS components against simulated JK-PB on a virtual RS485 bus.
-// Used by test_live.cpp and test_watch.cpp.
+// Used by test_live.cpp, test_watch.cpp and others.
 #pragma once
 #include <map>
 #include "jk_rs485_bms/jk_rs485_bms.h"
@@ -81,7 +81,7 @@ void bus_tx(const Bytes &f) {
 static void check(const char *what, bool ok) { printf("%s  %s\n", ok ? "PASS" : "FAIL", what); failures += !ok; }
 
 struct TestBms : JkRS485Bms { int32_t last_read(int i) const { return this->settings_last_[i]; } uint32_t last_incident() const { return this->incidents_->record().number; } };
-struct Unit { TestBms dev{}; binary_sensor::BinarySensor online, ovp, high; sensor::Sensor v, i, p, charge, discharge, soc, active; text_sensor::TextSensor hex, changed, different, incident; sensor::Sensor left, extra3, extra_max; binary_sensor::BinarySensor warning; };
+struct Unit { TestBms dev{}; binary_sensor::BinarySensor online, ovp, high; sensor::Sensor v, i, p, charge, discharge, soc, active; text_sensor::TextSensor hex, changed, different, incident; sensor::Sensor left, extra3, extra_max, resistance; binary_sensor::BinarySensor warning; };
 struct Bench {
   jk_rs485_sniffer::JkRS485Sniffer hub{}; std::deque<Unit> u; uint32_t tick{0};
   Bench(int n, uint32_t live, void (*prepare)(int, Fake &) = nullptr) {
@@ -99,7 +99,7 @@ struct Bench {
       d.set_overcurrent_time_left_sensor(&x.left); d.set_overcurrent_warning_binary_sensor(&x.warning);
       d.set_settings_changed_text_sensor(&x.changed);
       if (record_incidents) d.set_last_incident_text_sensor(&x.incident);
-      if (measure_connections) { d.set_cell_extra_resistance_sensor(2, &x.extra3); d.set_cell_extra_resistance_max_sensor(&x.extra_max); } if (k > 1) d.set_settings_different_text_sensor(&x.different);
+      if (measure_connections) { d.set_cell_extra_resistance_sensor(2, &x.extra3); d.set_cell_extra_resistance_max_sensor(&x.extra_max); d.set_battery_resistance_sensor(&x.resistance); } if (k > 1) d.set_settings_different_text_sensor(&x.different);
       auto *set = bms[k].settings; set[11] = set[14] = 90000; set[12] = set[15] = 30; set[31] = 300000 + k; set[69] = 0x0240;
       if (prepare) prepare(k, bms[k]);
       d.setup();

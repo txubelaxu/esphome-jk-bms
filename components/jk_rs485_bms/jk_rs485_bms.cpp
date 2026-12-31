@@ -477,6 +477,33 @@ void JkRS485Bms::update_cell_extra_resistance_(const std::vector<uint8_t> &data,
   }
 }
 
+// With the complete frames and with the short reads
+void JkRS485Bms::update_battery_resistance_(float voltage, float current) {
+  if (this->battery_resistance_sensor_ == nullptr)
+    return;
+  const uint32_t now = millis();
+  if (this->battery_resistance_.update(now, voltage, current)) {
+    this->battery_resistance_changed_ = true;
+    this->battery_resistance_publish_ = true;
+  }
+  if (this->battery_resistance_publish_ && now - this->battery_resistance_published_ >= 60000) {
+    this->battery_resistance_publish_ = false;
+    this->battery_resistance_published_ = now;
+    this->publish_state_(this->battery_resistance_sensor_, this->battery_resistance_.milliohm());
+  }
+  if (now - this->battery_resistance_saved_ >= CELL_EXTRA_RESISTANCE_SAVE_MS)
+    this->save_battery_resistance_();
+}
+
+void JkRS485Bms::save_battery_resistance_() {
+  this->battery_resistance_saved_ = millis();
+  if (this->battery_resistance_sensor_ == nullptr || !this->battery_resistance_changed_)
+    return;
+  this->battery_resistance_changed_ = false;
+  const BatteryResistance::Saved saved = this->battery_resistance_.save();
+  this->battery_resistance_pref_.save(&saved);
+}
+
 bool JkRS485Bms::measures_connections_() const {
   return this->cell_extra_resistance_max_sensor_ != nullptr ||
          this->cell_extra_resistance_max_cell_number_sensor_ != nullptr ||
@@ -498,7 +525,10 @@ void JkRS485Bms::save_cell_extra_resistance_() {
 }
 
 // Before an update or a restart asked for. After a power cut, the last periodic copy is used.
-void JkRS485Bms::on_safe_shutdown() { this->save_cell_extra_resistance_(); }
+void JkRS485Bms::on_safe_shutdown() {
+  this->save_cell_extra_resistance_();
+  this->save_battery_resistance_();
+}
 
 void JkRS485Bms::reset_cell_extra_resistance() {
   this->cell_extra_resistance_ = CellExtraResistance();
@@ -508,6 +538,14 @@ void JkRS485Bms::reset_cell_extra_resistance() {
     this->cell_extra_resistance_pref_.save(&empty);
   }
   this->publish_cell_extra_resistance_(false);
+  this->battery_resistance_ = BatteryResistance();
+  this->battery_resistance_changed_ = false;
+  this->battery_resistance_publish_ = false;
+  if (this->battery_resistance_sensor_ != nullptr) {
+    const BatteryResistance::Saved empty{};
+    this->battery_resistance_pref_.save(&empty);
+    this->publish_state_(this->battery_resistance_sensor_, NAN);
+  }
   ESP_LOGI(TAG, "BMS address %02X: measurement of the connections started again", this->address_);
 }
 
@@ -927,6 +965,7 @@ void JkRS485Bms::on_live_data(const uint8_t *data) {
     return;
   }
   this->publish_electrical_values_(voltage, current);
+  this->update_battery_resistance_(voltage, current);
   this->publish_state_(this->battery_capacity_state_of_charge_sensor_, (float) soc);
   const uint32_t alarms = u32(16);
   if (alarms != this->errors_bitmask_)
@@ -1163,6 +1202,7 @@ void JkRS485Bms::decode_jk02_cell_info_(const std::vector<uint8_t> &data) {
   // 126   4   0x00 0x00 0x00 0x00    Charge current        0.001        A
   float current = int32_to_float(&data[126+offset]) / 1000.0f;
   this->publish_electrical_values_(battery_voltage, current);
+  this->update_battery_resistance_(battery_voltage, current);
   this->update_cell_extra_resistance_(data, offset, cell_count_real);
 
   // 130 [156 = 130+26]   2   0xBE 0x00              Temperature Sensor 1  0.1          °C
@@ -1854,6 +1894,13 @@ void JkRS485Bms::setup() {
       ESP_LOGI(TAG, "BMS address %02X: measurement of the connections restored", this->address_);
     }
   }
+  if (this->battery_resistance_sensor_ != nullptr) {
+    this->battery_resistance_pref_ =
+        global_preferences->make_preference<BatteryResistance::Saved>(0x4A4B5100UL + this->address_, true);
+    BatteryResistance::Saved saved{};
+    this->battery_resistance_publish_ =
+        this->battery_resistance_pref_.load(&saved) && this->battery_resistance_.restore(saved);
+  }
   if (this->last_incident_text_sensor_ != nullptr) {
     this->incidents_.reset(new IncidentRecorder());  // NOLINT(cppcoreguidelines-owning-memory)
     std::unique_ptr<IncidentRecorder::Record> saved(new IncidentRecorder::Record());
@@ -2182,6 +2229,10 @@ void JkRS485Bms::publish_device_unavailable_() {
   this->publish_state_(cell_resistance_max_sensor_, NAN);
   this->publish_state_(cell_resistance_min_cell_number_sensor_, NAN);
   this->publish_state_(cell_resistance_max_cell_number_sensor_, NAN);
+  this->battery_resistance_.pause();
+  this->battery_resistance_published_ = millis() - 60000;  // published again as soon as it is back
+  this->battery_resistance_publish_ = true;
+  this->publish_state_(this->battery_resistance_sensor_, NAN);
   this->cell_extra_resistance_.pause();
   this->cell_extra_resistance_published_ = millis() - 60000;  // published again as soon as it is back
   this->publish_cell_extra_resistance_(false);

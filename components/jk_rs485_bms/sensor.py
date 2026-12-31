@@ -43,6 +43,7 @@ CONF_CELL_DELTA_VOLTAGE = "cell_delta_voltage"
 CONF_CELL_AVERAGE_VOLTAGE = "cell_average_voltage"
 
 CONF_OVERCURRENT_TIME_LEFT = "overcurrent_time_left"
+CONF_BATTERY_RESISTANCE = "battery_resistance"
 CONF_CELL_EXTRA_RESISTANCE_MAX = "cell_extra_resistance_max"
 CONF_CELL_EXTRA_RESISTANCE_MAX_CELL_NUMBER = "cell_extra_resistance_max_cell_number"
 CONF_CELL_RESISTANCE_MIN = "cell_resistance_min"
@@ -330,6 +331,7 @@ SENSORS = [
     CONF_CELL_DELTA_VOLTAGE,
     CONF_CELL_AVERAGE_VOLTAGE,
     CONF_OVERCURRENT_TIME_LEFT,
+    CONF_BATTERY_RESISTANCE,
     CONF_CELL_EXTRA_RESISTANCE_MAX,
     CONF_CELL_EXTRA_RESISTANCE_MAX_CELL_NUMBER,
     CONF_CELL_RESISTANCE_MIN,
@@ -503,7 +505,7 @@ CONFIG_SCHEMA = cv.All(JK_RS485_BMS_COMPONENT_SCHEMA.extend(
                 device_class=DEVICE_CLASS_EMPTY,
                 state_class=STATE_CLASS_MEASUREMENT,
             )
-            for key in [*CELL_EXTRA_RESISTANCES, CONF_CELL_EXTRA_RESISTANCE_MAX]
+            for key in [*CELL_EXTRA_RESISTANCES, CONF_CELL_EXTRA_RESISTANCE_MAX, CONF_BATTERY_RESISTANCE]
         },
         cv.Optional(CONF_OVERCURRENT_TIME_LEFT): sensor.sensor_schema(
             unit_of_measurement="s",

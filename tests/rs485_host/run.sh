@@ -26,6 +26,11 @@ cxx="g++ -std=gnu++20 -g -O1 -fsanitize=address,undefined -w -I$here/stubs -I$co
   "$out/w" > "$out/w.txt" 2>&1
 ) & watch=$!
 (
+  $cxx "$here/test_resistance.cpp" "$comp"/jk_rs485_sniffer/*.cpp "$comp"/jk_rs485_bms/*.cpp \
+    "$comp"/jk_rs485_bms/number/*.cpp "$comp"/jk_rs485_bms/switch/*.cpp -o "$out/r"
+  "$out/r" > "$out/r.txt" 2>&1
+) & resistance=$!
+(
   $cxx "$here/test_incidents.cpp" "$comp"/jk_rs485_sniffer/*.cpp "$comp"/jk_rs485_bms/*.cpp \
     "$comp"/jk_rs485_bms/number/*.cpp "$comp"/jk_rs485_bms/switch/*.cpp -o "$out/i"
   "$out/i" > "$out/i.txt" 2>&1
@@ -48,7 +53,8 @@ wait $rx || status=1
 wait $polling || status=1
 wait $live || status=1
 wait $watch || status=1
+wait $resistance || status=1
 wait $incidents || status=1
 wait $panel || status=1
-cat "$out/rx.txt" "$out/p.txt" "$out/l.txt" "$out/w.txt" "$out/i.txt" "$out/n.txt"
+cat "$out/rx.txt" "$out/p.txt" "$out/l.txt" "$out/w.txt" "$out/r.txt" "$out/i.txt" "$out/n.txt"
 exit $status

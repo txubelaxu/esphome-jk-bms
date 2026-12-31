@@ -4,8 +4,6 @@
 # Usage: tests/check_examples.sh [--secrets-only]
 set -eu
 cd "$(dirname "$0")/.."
-# Needs a rewrite for the current modbus_controller (address 0 and register_count are gone)
-skip="esp32-jk-pb-modbus-example.yaml"
 
 for dir in . yaml-snippets tests; do
   [ -e "$dir/secrets.yaml" ] && continue
@@ -20,7 +18,7 @@ done
 [ "${1:-}" = "--secrets-only" ] && exit 0
 
 export COMPONENTS="$PWD/components"
-grep -lE '^(esphome|<<|packages):' ./*.yaml yaml-snippets/*.yaml tests/*.yaml | grep -vF "$skip" |
+grep -lE '^(esphome|<<|packages):' ./*.yaml yaml-snippets/*.yaml tests/*.yaml |
   xargs -P 4 -I{} sh -c '
     if out=$(esphome -q -s external_components_source "$COMPONENTS" config "{}" 2>&1); then
       echo "ok      {}"

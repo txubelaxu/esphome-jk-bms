@@ -1,17 +1,49 @@
+# From https://github.com/syssi/esphome-jk-bms, without the setup passcode, which would be seen in Home Assistant.
+#
+# It only uses the Modbus component of ESPHome, for a JK-PB BMS with address 1 to 15.
+# For several BMSs, faster readings and the settings, see the esp32-*jkpb-rs485* examples.
+#
+# Note:
+# If you have only 8 cells - comment out "cell voltage 9-16" and "cell 9-16 wire resistance".
+# Also you can comment out "cell 1-16 wire resistance" if you don't need this info.
+#
+#
+# Setup: adjust parameters in substitutions section
+#
+#
+# Some configuration details:
+#
+# JK Modbus protocol is not the same as standard Modbus RTU.
+# The register addresses of the JK BMS are byte offsets: "Smart sleep" (4 bytes) is located at 0x1000,
+# "Cell UVP" at 0x1004. The response of the BMS contains the values without any gaps.
+# The modbus_controller component assumes 16-bit registers and is unable to merge such entities into
+# a single request. Each entity is read with its own request therefore.
+#
+# The "max/min cell voltage" and "max/min voltage cell" sensors read the whole cell voltage block (64 bytes)
+# with one request and parse it via lambda. `reuse_previous_range: false` prevents the following cell voltage
+# sensors from being merged into this block (their offsets would be calculated wrong).
+#
+# To reduce the number of requests the charging, discharging and balancing binary_sensors are defined as templates
+# and their values are updated based on the regular sensors (`disabled_by_default: true`).
+
 substitutions:
   name: jk-bms
   device_description: "Monitor a JK-BMS (JK-PB series) via Modbus"
   external_components_source: github://txubelaxu/esphome-jk-bms@main
   tx_pin: GPIO16
   rx_pin: GPIO17
+  flow_control_pin: GPIO12      # Uncomment `flow_control_pin` in modbus section if needed
+  device_addr: "1"    # Match the address set by the battery DIP switches (1-15).
+  modbus_controller_update_interval: "15s"
 
 esphome:
   name: ${name}
+  friendly_name: ${name}
   comment: ${device_description}
-  min_version: 2024.6.0
+  min_version: "2026.9.0"
   project:
     name: "syssi.esphome-jk-bms"
-    version: 1.5.0
+    version: 3.1.0
 
 esp32:
   board: wemos_d1_mini32
@@ -21,12 +53,19 @@ esp32:
 wifi:
   ssid: !secret wifi_ssid
   password: !secret wifi_password
+  min_auth_mode: WPA2
+  # This can help if you experience wifi connection issues and see errors like
+  # bssid=12:34:56:78:9A:CB[redacted] reason=‘Auth Expired’
+  # output_power: "8.5dB"
 
 ota:
   platform: esphome
 
 logger:
-  level: DEBUG
+  # NOTE: In production this should be INFO or lower to reduce execution time and remove warnings like:
+  # [W][component:239]: Component modbus_controller took a long time for an operation (107 ms).
+  # [W][component:240]: Components should block for at most 30 ms.
+  level: INFO  # DEBUG
 
 # If you use Home Assistant please remove this `mqtt` section and uncomment the `api` component!
 # The native API has many advantages over MQTT: https://esphome.io/components/api.html#advantages-over-mqtt
@@ -46,26 +85,499 @@ uart:
     rx_pin: ${rx_pin}
 
 modbus:
-  id: modbus0
+  - id: modbus0
+    uart_id: uart_0
+    # flow_control_pin: ${flow_control_pin}
 
 modbus_controller:
   - id: bms0
-    # Address of the Modbus slave device on the bus
-    address: 0x00
+    # Dip switch configuration of a single pack setup / address 0x01
+    #  1    2    4    5
+    #  on, off, off, off (0x01)
+    #
+    # Don't turn off all dip switches / don't use device address 0x00.
+    # This is the Modbus Master mode. You must select a device address
+    # between 0x01 and 0x0f so the BMS acts as Modbus Slave.
+    address: ${device_addr}
     modbus_id: modbus0
     setup_priority: -10
-    update_interval: 5s
-    command_throttle: 50ms
+    update_interval: ${modbus_controller_update_interval}
+
+# charging, discharging, and balancing binary_sensors made as the template sensors
+# to optimize number of modbus requests
+binary_sensor:
+  - platform: template
+    id: charging
+    name: "charging"
+    lambda: |-
+      return id(charging_raw).state == 1;
+
+  - platform: template
+    id: discharging
+    name: "discharging"
+    lambda: |-
+      return id(discharging_raw).state == 1;
+
+  - platform: template
+    id: balancing
+    name: "balancing"
+    lambda: |-
+      return id(balancing_raw).state > 0;
+
+  - platform: modbus_controller
+    modbus_controller_id: bms0
+    name: "charging float mode"
+    address: 0x1114
+    register_type: holding
+    bitmask: 0x0200
+
+  # 0x12D0 low byte: 1 while the BMS heats. It needs heating enabled (0x1114 bit 0),
+  # a battery temperature below the start temperature and, in practice, charge current.
+  - platform: modbus_controller
+    modbus_controller_id: bms0
+    name: "heating active"
+    address: 0x12D0
+    register_type: holding
+    bitmask: 0x00FF
 
 sensor:
+  # 0x1114 function bits as a whole word, used by the `heating` switch to keep the
+  # other bits when it writes the register
+  - platform: modbus_controller
+    modbus_controller_id: bms0
+    id: reg_1114
+    address: 0x1114
+    register_type: holding
+    value_type: U_WORD
+    internal: true
+
+  # 0x1000 0 UINT32 4 RW    VolSmartSleep    mV
+  - platform: modbus_controller
+    modbus_controller_id: bms0
+    name: "smart sleep"
+    address: 0x1000
+    register_type: holding
+    value_type: U_DWORD
+    unit_of_measurement: "V"
+    device_class: voltage
+    state_class: measurement
+    accuracy_decimals: 3
+    filters:
+      - multiply: 0.001
+
+  # 0x1004 4 UINT32 4 RW    VolCellUV       mV
+  - platform: modbus_controller
+    modbus_controller_id: bms0
+    name: "cell UVP"
+    address: 0x1004
+    register_type: holding
+    value_type: U_DWORD
+    unit_of_measurement: "V"
+    device_class: voltage
+    state_class: measurement
+    accuracy_decimals: 3
+    filters:
+      - multiply: 0.001
+
+  # 0x1008 8 UINT32 4 RW    VolCellUVPR     mV
+  - platform: modbus_controller
+    modbus_controller_id: bms0
+    name: "cell UVPR"
+    address: 0x1008
+    register_type: holding
+    value_type: U_DWORD
+    unit_of_measurement: "V"
+    device_class: voltage
+    state_class: measurement
+    accuracy_decimals: 3
+    filters:
+      - multiply: 0.001
+
+  # 0x100C 12  UINT32 4 RW    VolCellOV        mV
+  - platform: modbus_controller
+    modbus_controller_id: bms0
+    name: "cell OVP"
+    address: 0x100C
+    register_type: holding
+    value_type: U_DWORD
+    unit_of_measurement: "V"
+    device_class: voltage
+    state_class: measurement
+    accuracy_decimals: 3
+    filters:
+      - multiply: 0.001
+
+  # 0x1010 16  UINT32 4 RW    VolCellOVPR      mV
+  - platform: modbus_controller
+    modbus_controller_id: bms0
+    name: "cell OVPR"
+    address: 0x1010
+    register_type: holding
+    value_type: U_DWORD
+    unit_of_measurement: "V"
+    device_class: voltage
+    state_class: measurement
+    accuracy_decimals: 3
+    filters:
+      - multiply: 0.001
+
+  # 0x1014 20  UINT32 4 RW    VolBalanTrig     mV
+  - platform: modbus_controller
+    modbus_controller_id: bms0
+    name: "start balance trigger"
+    address: 0x1014
+    register_type: holding
+    value_type: U_DWORD
+    unit_of_measurement: "V"
+    device_class: voltage
+    state_class: measurement
+    accuracy_decimals: 3
+    filters:
+      - multiply: 0.001
+
+  # 0x1018 24  UINT32 4 RW    VolSOC100%       mV
+  - platform: modbus_controller
+    modbus_controller_id: bms0
+    name: "sOC-100%"
+    address: 0x1018
+    register_type: holding
+    value_type: U_DWORD
+    unit_of_measurement: "V"
+    device_class: voltage
+    state_class: measurement
+    accuracy_decimals: 3
+    filters:
+      - multiply: 0.001
+
+  # 0x101C 28  UINT32 4 RW    VolSOC0%         mV
+  - platform: modbus_controller
+    modbus_controller_id: bms0
+    name: "sOC-0%"
+    address: 0x101C
+    register_type: holding
+    value_type: U_DWORD
+    unit_of_measurement: "V"
+    device_class: voltage
+    state_class: measurement
+    accuracy_decimals: 3
+    filters:
+      - multiply: 0.001
+
+  # 0x1020 32  UINT32 4 RW    VolCellRCV       mV
+  - platform: modbus_controller
+    modbus_controller_id: bms0
+    name: "cell RCV"
+    address: 0x1020
+    register_type: holding
+    value_type: U_DWORD
+    unit_of_measurement: "V"
+    device_class: voltage
+    state_class: measurement
+    accuracy_decimals: 3
+    filters:
+      - multiply: 0.001
+
+  # 0x1024 36  UINT32 4 RW    VolCellRFV       mV
+  - platform: modbus_controller
+    modbus_controller_id: bms0
+    name: "cell RFV"
+    address: 0x1024
+    register_type: holding
+    value_type: U_DWORD
+    unit_of_measurement: "V"
+    device_class: voltage
+    state_class: measurement
+    accuracy_decimals: 3
+    filters:
+      - multiply: 0.001
+
+  # 0x1028 40  UINT32 4 RW    VolSysPwrOff     mV
+  - platform: modbus_controller
+    modbus_controller_id: bms0
+    name: "system power off"
+    address: 0x1028
+    register_type: holding
+    value_type: U_DWORD
+    unit_of_measurement: "V"
+    device_class: voltage
+    state_class: measurement
+    accuracy_decimals: 3
+    filters:
+      - multiply: 0.001
+
+  # 0x102C 44  UINT32 4 RW    CurBatCOC        mA
+  - platform: modbus_controller
+    modbus_controller_id: bms0
+    name: "continued charge current"
+    address: 0x102C
+    register_type: holding
+    value_type: U_DWORD
+    unit_of_measurement: "A"
+    device_class: current
+    state_class: measurement
+    accuracy_decimals: 3
+    filters:
+      - multiply: 0.001
+
+  # 0x1030 48  UINT32 4 RW    TIMBatCOCPDly    S
+  - platform: modbus_controller
+    modbus_controller_id: bms0
+    name: "charge OCP delay"
+    address: 0x1030
+    register_type: holding
+    value_type: U_DWORD
+    unit_of_measurement: "s"
+    device_class: duration
+    state_class: measurement
+    accuracy_decimals: 0
+
+  # 0x1034 52  UINT32 4 RW    TIMBatCOCPRDly   S
+  - platform: modbus_controller
+    modbus_controller_id: bms0
+    name: "charge OCPR time"
+    address: 0x1034
+    register_type: holding
+    value_type: U_DWORD
+    unit_of_measurement: "s"
+    device_class: duration
+    state_class: measurement
+    accuracy_decimals: 0
+
+  # 0x1038 56  UINT32 4 RW    CurBatDcOC       mA
+  - platform: modbus_controller
+    modbus_controller_id: bms0
+    name: "continued discharge current"
+    address: 0x1038
+    register_type: holding
+    value_type: U_DWORD
+    unit_of_measurement: "A"
+    device_class: current
+    state_class: measurement
+    accuracy_decimals: 3
+    filters:
+      - multiply: 0.001
+
+  # 0x103C 60  UINT32 4 RW    TIMBatDcOCPDly   S
+  - platform: modbus_controller
+    modbus_controller_id: bms0
+    name: "discharge OCP delay"
+    address: 0x103C
+    register_type: holding
+    value_type: U_DWORD
+    unit_of_measurement: "s"
+    device_class: duration
+    state_class: measurement
+    accuracy_decimals: 0
+
+  # 0x1040 64  UINT32 4 RW    TIMBatDcOCPRDly  S
+  - platform: modbus_controller
+    modbus_controller_id: bms0
+    name: "discharge OCPR time"
+    address: 0x1040
+    register_type: holding
+    value_type: U_DWORD
+    unit_of_measurement: "s"
+    device_class: duration
+    state_class: measurement
+    accuracy_decimals: 0
+
+  # 0x1044 68  UINT32 4 RW    TIMBatSCPRDly    S
+  - platform: modbus_controller
+    modbus_controller_id: bms0
+    name: "sCPR time"
+    address: 0x1044
+    register_type: holding
+    value_type: U_DWORD
+    unit_of_measurement: "s"
+    device_class: duration
+    state_class: measurement
+    accuracy_decimals: 0
+
+  # 0x1048 72  UINT32 4 RW    CurBalanMax      mA
+  - platform: modbus_controller
+    modbus_controller_id: bms0
+    name: "max balance current"
+    address: 0x1048
+    register_type: holding
+    value_type: U_DWORD
+    unit_of_measurement: "A"
+    device_class: current
+    state_class: measurement
+    accuracy_decimals: 3
+    filters:
+      - multiply: 0.001
+
+  # 0x104C 76  INT32  4 RW    TMPBatCOT        0.1℃
+  - platform: modbus_controller
+    modbus_controller_id: bms0
+    name: "charge OTP"
+    address: 0x104C
+    register_type: holding
+    value_type: S_DWORD
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+    filters:
+      - multiply: 0.1
+
+  # 0x1050 80  INT32  4 RW    TMPBatCOTPR      0.1℃
+  - platform: modbus_controller
+    modbus_controller_id: bms0
+    name: "charge OTPR"
+    address: 0x1050
+    register_type: holding
+    value_type: S_DWORD
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+    filters:
+      - multiply: 0.1
+
+  # 0x1054 84  INT32  4 RW    TMPBatDcOT       0.1℃
+  - platform: modbus_controller
+    modbus_controller_id: bms0
+    name: "discharge OTP"
+    address: 0x1054
+    register_type: holding
+    value_type: S_DWORD
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+    filters:
+      - multiply: 0.1
+
+  # 0x1058 88  INT32  4 RW    TMPBatDcOTPR     0.1℃
+  - platform: modbus_controller
+    modbus_controller_id: bms0
+    name: "discharge OTPR"
+    address: 0x1058
+    register_type: holding
+    value_type: S_DWORD
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+    filters:
+      - multiply: 0.1
+
+  # 0x105C 92  INT32  4 RW    TMPBatCUT        0.1℃
+  - platform: modbus_controller
+    modbus_controller_id: bms0
+    name: "charge UTP"
+    address: 0x105C
+    register_type: holding
+    value_type: S_DWORD
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+    filters:
+      - multiply: 0.1
+
+  # 0x1060 96  INT32  4 RW    TMPBatCUTPR      0.1℃
+  - platform: modbus_controller
+    modbus_controller_id: bms0
+    name: "charge UTPR"
+    address: 0x1060
+    register_type: holding
+    value_type: S_DWORD
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+    filters:
+      - multiply: 0.1
+
+  # 0x1064 100 INT32  4 RW    TMPMosOT         0.1℃
+  - platform: modbus_controller
+    modbus_controller_id: bms0
+    name: "mOS OTP"
+    address: 0x1064
+    register_type: holding
+    value_type: S_DWORD
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+    filters:
+      - multiply: 0.1
+
+  # 0x1068 104 INT32  4 RW    TMPMosOTPR       0.1℃
+  - platform: modbus_controller
+    modbus_controller_id: bms0
+    name: "mOS OTPR"
+    address: 0x1068
+    register_type: holding
+    value_type: S_DWORD
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+    filters:
+      - multiply: 0.1
+
+  # 0x106C 108 UINT32 4 RW    CellCount
+  - platform: modbus_controller
+    modbus_controller_id: bms0
+    name: "cell count"
+    address: 0x106C
+    register_type: holding
+    value_type: U_DWORD
+    icon: "mdi:battery-arrow-up-outline"
+    state_class: total
+    accuracy_decimals: 0
+
+  # 0x107C 124 UINT32 4 RW    CapBatCell       mAH
+  - platform: modbus_controller
+    modbus_controller_id: bms0
+    name: "battery capacity"
+    address: 0x107C
+    register_type: holding
+    value_type: U_DWORD
+    unit_of_measurement: "Ah"
+    state_class: measurement
+    accuracy_decimals: 1
+    filters:
+      - multiply: 0.001
+
+  # 0x1080 128 UINT32 4 RW    SCPDelay         us
+  - platform: modbus_controller
+    modbus_controller_id: bms0
+    name: "sCP delay"
+    address: 0x1080
+    register_type: holding
+    value_type: U_DWORD
+    unit_of_measurement: "µs"
+    device_class: duration
+    state_class: measurement
+    accuracy_decimals: 0
+
+  # 0x1084 132 UINT32 4 RW    VolStartBalan    mV
+  - platform: modbus_controller
+    modbus_controller_id: bms0
+    name: "start balance"
+    address: 0x1084
+    register_type: holding
+    value_type: U_DWORD
+    unit_of_measurement: "V"
+    device_class: voltage
+    state_class: measurement
+    accuracy_decimals: 3
+    filters:
+      - multiply: 0.001
+
+# ----
+
   # 0x1200    0    UINT16    2    R    CellVol0    mV
   - platform: modbus_controller
     modbus_controller_id: bms0
-    name: "${name} cell voltage 1"
+    name: "cell voltage 1"
     address: 0x1200
     register_type: holding
     value_type: U_WORD
-    register_count: 32  # read up to CellVol31
     unit_of_measurement: "V"
     device_class: voltage
     state_class: measurement
@@ -76,7 +588,7 @@ sensor:
   # 0x1202    2    UINT16    2    R    CellVol1    mV
   - platform: modbus_controller
     modbus_controller_id: bms0
-    name: "${name} cell voltage 2"
+    name: "cell voltage 2"
     address: 0x1202
     register_type: holding
     value_type: U_WORD
@@ -90,7 +602,7 @@ sensor:
   # 0x1204    4    UINT16    2    R    CellVol2    mV
   - platform: modbus_controller
     modbus_controller_id: bms0
-    name: "${name} cell voltage 3"
+    name: "cell voltage 3"
     address: 0x1204
     register_type: holding
     value_type: U_WORD
@@ -104,7 +616,7 @@ sensor:
   # 0x1206    6    UINT16    2    R    CellVol3    mV
   - platform: modbus_controller
     modbus_controller_id: bms0
-    name: "${name} cell voltage 4"
+    name: "cell voltage 4"
     address: 0x1206
     register_type: holding
     value_type: U_WORD
@@ -118,7 +630,7 @@ sensor:
   # 0x1208    8    UINT16    2    R    CellVol4    mV
   - platform: modbus_controller
     modbus_controller_id: bms0
-    name: "${name} cell voltage 5"
+    name: "cell voltage 5"
     address: 0x1208
     register_type: holding
     value_type: U_WORD
@@ -132,7 +644,7 @@ sensor:
   # 0x120A   10    UINT16    2    R    CellVol5    mV
   - platform: modbus_controller
     modbus_controller_id: bms0
-    name: "${name} cell voltage 6"
+    name: "cell voltage 6"
     address: 0x120A
     register_type: holding
     value_type: U_WORD
@@ -146,7 +658,7 @@ sensor:
   # 0x120C   12    UINT16    2    R    CellVol6    mV
   - platform: modbus_controller
     modbus_controller_id: bms0
-    name: "${name} cell voltage 7"
+    name: "cell voltage 7"
     address: 0x120C
     register_type: holding
     value_type: U_WORD
@@ -160,7 +672,7 @@ sensor:
   # 0x120E   14    UINT16    2    R    CellVol7    mV
   - platform: modbus_controller
     modbus_controller_id: bms0
-    name: "${name} cell voltage 8"
+    name: "cell voltage 8"
     address: 0x120E
     register_type: holding
     value_type: U_WORD
@@ -171,10 +683,12 @@ sensor:
     filters:
       - multiply: 0.001
 
+  # Comment following part if you have 8 cells
+
   # 0x1210   16    UINT16    2    R    CellVol8    mV
   - platform: modbus_controller
     modbus_controller_id: bms0
-    name: "${name} cell voltage 9"
+    name: "cell voltage 9"
     address: 0x1210
     register_type: holding
     value_type: U_WORD
@@ -188,7 +702,7 @@ sensor:
   # 0x1212   18    UINT16    2    R    CellVol9    mV
   - platform: modbus_controller
     modbus_controller_id: bms0
-    name: "${name} cell voltage 10"
+    name: "cell voltage 10"
     address: 0x1212
     register_type: holding
     value_type: U_WORD
@@ -199,10 +713,10 @@ sensor:
     filters:
       - multiply: 0.001
 
-  # 0x1214   20    UINT16    2    R    CellVol10   mV
+  # 0x1214   20    UINT16    2    R    CellVol10    mV
   - platform: modbus_controller
     modbus_controller_id: bms0
-    name: "${name} cell voltage 11"
+    name: "cell voltage 11"
     address: 0x1214
     register_type: holding
     value_type: U_WORD
@@ -213,10 +727,10 @@ sensor:
     filters:
       - multiply: 0.001
 
-  # 0x1216   22    UINT16    2    R    CellVol11   mV
+  # 0x1216   22    UINT16    2    R    CellVol11    mV
   - platform: modbus_controller
     modbus_controller_id: bms0
-    name: "${name} cell voltage 12"
+    name: "cell voltage 12"
     address: 0x1216
     register_type: holding
     value_type: U_WORD
@@ -227,10 +741,10 @@ sensor:
     filters:
       - multiply: 0.001
 
-  # 0x1218   24    UINT16    2    R    CellVol12   mV
+  # 0x1218   24    UINT16    2    R    CellVol12    mV
   - platform: modbus_controller
     modbus_controller_id: bms0
-    name: "${name} cell voltage 13"
+    name: "cell voltage 13"
     address: 0x1218
     register_type: holding
     value_type: U_WORD
@@ -241,10 +755,10 @@ sensor:
     filters:
       - multiply: 0.001
 
-  # 0x121A   26    UINT16    2    R    CellVol13   mV
+  # 0x121A   26    UINT16    2    R    CellVol13    mV
   - platform: modbus_controller
     modbus_controller_id: bms0
-    name: "${name} cell voltage 14"
+    name: "cell voltage 14"
     address: 0x121A
     register_type: holding
     value_type: U_WORD
@@ -255,10 +769,10 @@ sensor:
     filters:
       - multiply: 0.001
 
-  # 0x121C   28    UINT16    2    R    CellVol14   mV
+  # 0x121C   28    UINT16    2    R    CellVol14    mV
   - platform: modbus_controller
     modbus_controller_id: bms0
-    name: "${name} cell voltage 15"
+    name: "cell voltage 15"
     address: 0x121C
     register_type: holding
     value_type: U_WORD
@@ -269,10 +783,10 @@ sensor:
     filters:
       - multiply: 0.001
 
-  # 0x121E   30    UINT16    2    R    CellVol15   mV
+  # 0x121E   30    UINT16    2    R    CellVol15    mV
   - platform: modbus_controller
     modbus_controller_id: bms0
-    name: "${name} cell voltage 16"
+    name: "cell voltage 16"
     address: 0x121E
     register_type: holding
     value_type: U_WORD
@@ -283,264 +797,146 @@ sensor:
     filters:
       - multiply: 0.001
 
-  # 0x1220   32    UINT16    2    R    CellVol16   mV
+  # 0x1200    0    UINT16*32    64   R    CellVol0..CellVol31    mV
   - platform: modbus_controller
     modbus_controller_id: bms0
-    name: "${name} cell voltage 17"
-    address: 0x1220
+    name: "max cell voltage"
+    address: 0x1200
     register_type: holding
-    value_type: U_WORD
+    value_type: RAW
+    response_size: 64
+    reuse_previous_range: false
     unit_of_measurement: "V"
     device_class: voltage
     state_class: measurement
     accuracy_decimals: 3
-    filters:
-      - multiply: 0.001
+    # remember to adjust cells count in the loop
+    lambda: |-
+      if (data.size() < 32) return NAN;
+      uint16_t max_voltage = 0;
+      for (int i = 0; i < 16; i++) {
+        uint16_t cell_voltage = (data[i*2] << 8) | data[i*2+1];
+        if ((cell_voltage > max_voltage) && (cell_voltage < 10000))
+          max_voltage = cell_voltage;
+      }
+      if (max_voltage == 0) return NAN;
+      return max_voltage * 0.001f;
 
-  # 0x1222   34    UINT16    2    R    CellVol17   mV
   - platform: modbus_controller
     modbus_controller_id: bms0
-    name: "${name} cell voltage 18"
-    address: 0x1222
+    name: "min cell voltage"
+    address: 0x1200
     register_type: holding
-    value_type: U_WORD
+    value_type: RAW
+    response_size: 64
+    reuse_previous_range: false
     unit_of_measurement: "V"
     device_class: voltage
     state_class: measurement
     accuracy_decimals: 3
-    filters:
-      - multiply: 0.001
+    # remember to adjust cells count in the loop
+    lambda: |-
+      if (data.size() < 32) return NAN;
+      uint16_t min_voltage = 0xFFFF;
+      for (int i = 0; i < 16; i++) {
+        uint16_t cell_voltage = (data[i*2] << 8) | data[i*2+1];
+        if ((cell_voltage > 1000) && (cell_voltage < min_voltage))
+          min_voltage = cell_voltage;
+      }
+      if (min_voltage == 0xFFFF) return NAN;
+      return min_voltage * 0.001f;
 
-  # 0x1224   36    UINT16    2    R    CellVol18   mV
-  - platform: modbus_controller
-    modbus_controller_id: bms0
-    name: "${name} cell voltage 19"
-    address: 0x1224
-    register_type: holding
-    value_type: U_WORD
-    unit_of_measurement: "V"
-    device_class: voltage
-    state_class: measurement
-    accuracy_decimals: 3
-    filters:
-      - multiply: 0.001
-
-  # 0x1226   38    UINT16    2    R    CellVol19   mV
-  - platform: modbus_controller
-    modbus_controller_id: bms0
-    name: "${name} cell voltage 20"
-    address: 0x1226
-    register_type: holding
-    value_type: U_WORD
-    unit_of_measurement: "V"
-    device_class: voltage
-    state_class: measurement
-    accuracy_decimals: 3
-    filters:
-      - multiply: 0.001
-
-  # 0x1228   40    UINT16    2    R    CellVol20   mV
-  - platform: modbus_controller
-    modbus_controller_id: bms0
-    name: "${name} cell voltage 21"
-    address: 0x1228
-    register_type: holding
-    value_type: U_WORD
-    unit_of_measurement: "V"
-    device_class: voltage
-    state_class: measurement
-    accuracy_decimals: 3
-    filters:
-      - multiply: 0.001
-
-  # 0x122A   42    UINT16    2    R    CellVol21   mV
-  - platform: modbus_controller
-    modbus_controller_id: bms0
-    name: "${name} cell voltage 22"
-    address: 0x122A
-    register_type: holding
-    value_type: U_WORD
-    unit_of_measurement: "V"
-    device_class: voltage
-    state_class: measurement
-    accuracy_decimals: 3
-    filters:
-      - multiply: 0.001
-
-  # 0x122C   44    UINT16    2    R    CellVol22   mV
-  - platform: modbus_controller
-    modbus_controller_id: bms0
-    name: "${name} cell voltage 23"
-    address: 0x122C
-    register_type: holding
-    value_type: U_WORD
-    unit_of_measurement: "V"
-    device_class: voltage
-    state_class: measurement
-    accuracy_decimals: 3
-    filters:
-      - multiply: 0.001
-
-  # 0x122E   46    UINT16    2    R    CellVol23   mV
-  - platform: modbus_controller
-    modbus_controller_id: bms0
-    name: "${name} cell voltage 24"
-    address: 0x122E
-    register_type: holding
-    value_type: U_WORD
-    unit_of_measurement: "V"
-    device_class: voltage
-    state_class: measurement
-    accuracy_decimals: 3
-    filters:
-      - multiply: 0.001
-
-  # 0x1230   48    UINT16    2    R    CellVol24   mV
-  - platform: modbus_controller
-    modbus_controller_id: bms0
-    name: "${name} cell voltage 25"
-    address: 0x1230
-    register_type: holding
-    value_type: U_WORD
-    unit_of_measurement: "V"
-    device_class: voltage
-    state_class: measurement
-    accuracy_decimals: 3
-    filters:
-      - multiply: 0.001
-
-  # 0x1232   50    UINT16    2    R    CellVol25   mV
-  - platform: modbus_controller
-    modbus_controller_id: bms0
-    name: "${name} cell voltage 26"
-    address: 0x1232
-    register_type: holding
-    value_type: U_WORD
-    unit_of_measurement: "V"
-    device_class: voltage
-    state_class: measurement
-    accuracy_decimals: 3
-    filters:
-      - multiply: 0.001
-
-  # 0x1234   52    UINT16    2    R    CellVol26   mV
-  - platform: modbus_controller
-    modbus_controller_id: bms0
-    name: "${name} cell voltage 27"
-    address: 0x1234
-    register_type: holding
-    value_type: U_WORD
-    unit_of_measurement: "V"
-    device_class: voltage
-    state_class: measurement
-    accuracy_decimals: 3
-    filters:
-      - multiply: 0.001
-
-  # 0x1236   54    UINT16    2    R    CellVol27   mV
-  - platform: modbus_controller
-    modbus_controller_id: bms0
-    name: "${name} cell voltage 28"
-    address: 0x1236
-    register_type: holding
-    value_type: U_WORD
-    unit_of_measurement: "V"
-    device_class: voltage
-    state_class: measurement
-    accuracy_decimals: 3
-    filters:
-      - multiply: 0.001
-
-  # 0x1238   56    UINT16    2    R    CellVol28   mV
-  - platform: modbus_controller
-    modbus_controller_id: bms0
-    name: "${name} cell voltage 29"
-    address: 0x1238
-    register_type: holding
-    value_type: U_WORD
-    unit_of_measurement: "V"
-    device_class: voltage
-    state_class: measurement
-    accuracy_decimals: 3
-    filters:
-      - multiply: 0.001
-
-  # 0x123A   58    UINT16    2    R    CellVol29   mV
-  - platform: modbus_controller
-    modbus_controller_id: bms0
-    name: "${name} cell voltage 30"
-    address: 0x123A
-    register_type: holding
-    value_type: U_WORD
-    unit_of_measurement: "V"
-    device_class: voltage
-    state_class: measurement
-    accuracy_decimals: 3
-    filters:
-      - multiply: 0.001
-
-  # 0x123C   60    UINT16    2    R    CellVol30   mV
-  - platform: modbus_controller
-    modbus_controller_id: bms0
-    name: "${name} cell voltage 31"
-    address: 0x123C
-    register_type: holding
-    value_type: U_WORD
-    unit_of_measurement: "V"
-    device_class: voltage
-    state_class: measurement
-    accuracy_decimals: 3
-    filters:
-      - multiply: 0.001
-
-  # 0x123E   62    UINT16    2    R    CellVol31   mV
-  - platform: modbus_controller
-    modbus_controller_id: bms0
-    name: "${name} cell voltage 32"
-    address: 0x123E
-    register_type: holding
-    value_type: U_WORD
-    unit_of_measurement: "V"
-    device_class: voltage
-    state_class: measurement
-    accuracy_decimals: 3
-    filters:
-      - multiply: 0.001
-
-  # 0x1240   64    UINT32    4    R    CellStatus    (each bit indicates a attached cell)
-  # 0x1244   68    UINT16    2    R    CellVolAverage    mV
-  # 0x1246   70    UINT16    2    R    CellVoltageDifferenceMax    mV
   # 0x1248   72    UINT8/UINT8 2  R    MaxVolCellNbr / MinVolCellNbr
   - platform: modbus_controller
     modbus_controller_id: bms0
-    name: "${name} max voltage cell number"
-    address: 0x1248
+    name: "max voltage cell"
+    address: 0x1200
     register_type: holding
-    value_type: U_WORD
+    value_type: RAW
+    response_size: 64
+    reuse_previous_range: false
     unit_of_measurement: ""
     state_class: measurement
     accuracy_decimals: 0
-    bitmask: 0xFF00
-    filters:
-      - offset: 1.0
+    # remember to adjust cells count in the loop
+    lambda: |-
+      if (data.size() < 32) return NAN;
+      uint16_t max_voltage = 0;
+      uint8_t max_cell = 0;
+      for (uint8_t i = 0; i < 16; i++) {
+        uint16_t cell_voltage = (data[i*2] << 8) | data[i*2+1];
+        if ((cell_voltage > max_voltage) && (cell_voltage < 10000)) {
+          max_voltage = cell_voltage;
+          max_cell = i + 1;
+        }
+      }
+      if (max_cell == 0) return NAN;
+      return (float) max_cell;
 
   - platform: modbus_controller
     modbus_controller_id: bms0
-    name: "${name} min voltage cell number"
-    address: 0x1248
+    name: "min voltage cell"
+    address: 0x1200
     register_type: holding
-    value_type: U_WORD
+    value_type: RAW
+    response_size: 64
+    reuse_previous_range: false
     unit_of_measurement: ""
     state_class: measurement
     accuracy_decimals: 0
-    bitmask: 0x00FF
+    # remember to adjust cells count in the loop
+    lambda: |-
+      if (data.size() < 32) return NAN;
+      uint16_t min_voltage = 0xFFFF;
+      uint8_t min_cell = 0;
+      for (uint8_t i = 0; i < 16; i++) {
+        uint16_t cell_voltage = (data[i*2] << 8) | data[i*2+1];
+        if ((cell_voltage > 1000) && (cell_voltage < min_voltage)) {
+          min_voltage = cell_voltage;
+          min_cell = i + 1;
+        }
+      }
+      if (min_cell == 0) return NAN;
+      return (float) min_cell;
+
+  # 0x1240   64    UINT32    4    R    CellStatus    (each bit indicates a attached cell)
+  # 0x1244   68    UINT16    2    R    CellVolAverage    mV
+  - platform: modbus_controller
+    modbus_controller_id: bms0
+    name: "average cell voltage"
+    address: 0x1244
+    register_type: holding
+    value_type: U_WORD
+    unit_of_measurement: "V"
+    device_class: voltage
+    state_class: measurement
+    accuracy_decimals: 3
     filters:
-      - offset: 1.0
+      - multiply: 0.001
+
+  # 0x1246   70    UINT16    2    R    CellVoltageDifferenceMax    mV
+  - platform: modbus_controller
+    modbus_controller_id: bms0
+    name: "delta cell voltage"
+    address: 0x1246
+    register_type: holding
+    value_type: U_WORD
+    unit_of_measurement: "V"
+    device_class: voltage
+    state_class: measurement
+    accuracy_decimals: 3
+    filters:
+      - multiply: 0.001
+
+
+  # Comment out following part if you don't want monitor wire resistance
+  # Comment out Cells 9-16 if you have only 8 cells
+
 
   # 0x124A   74    UINT16    2    R    CellWireRes0    mΩ
   - platform: modbus_controller
     modbus_controller_id: bms0
-    name: "${name} cell 1 wire resistance"
+    name: "cell 1 wire resistance"
     address: 0x124A
     register_type: holding
     value_type: U_WORD
@@ -553,7 +949,7 @@ sensor:
   # 0x124C   76    UINT16    2    R    CellWireRes1    mΩ
   - platform: modbus_controller
     modbus_controller_id: bms0
-    name: "${name} cell 2 wire resistance"
+    name: "cell 2 wire resistance"
     address: 0x124C
     register_type: holding
     value_type: U_WORD
@@ -566,7 +962,7 @@ sensor:
   # 0x124E   78    UINT16    2    R    CellWireRes2    mΩ
   - platform: modbus_controller
     modbus_controller_id: bms0
-    name: "${name} cell 3 wire resistance"
+    name: "cell 3 wire resistance"
     address: 0x124E
     register_type: holding
     value_type: U_WORD
@@ -579,7 +975,7 @@ sensor:
   # 0x1250   80    UINT16    2    R    CellWireRes3    mΩ
   - platform: modbus_controller
     modbus_controller_id: bms0
-    name: "${name} cell 4 wire resistance"
+    name: "cell 4 wire resistance"
     address: 0x1250
     register_type: holding
     value_type: U_WORD
@@ -592,7 +988,7 @@ sensor:
   # 0x1252   82    UINT16    2    R    CellWireRes4    mΩ
   - platform: modbus_controller
     modbus_controller_id: bms0
-    name: "${name} cell 5 wire resistance"
+    name: "cell 5 wire resistance"
     address: 0x1252
     register_type: holding
     value_type: U_WORD
@@ -605,7 +1001,7 @@ sensor:
   # 0x1254   84    UINT16    2    R    CellWireRes5    mΩ
   - platform: modbus_controller
     modbus_controller_id: bms0
-    name: "${name} cell 6 wire resistance"
+    name: "cell 6 wire resistance"
     address: 0x1254
     register_type: holding
     value_type: U_WORD
@@ -618,7 +1014,7 @@ sensor:
   # 0x1256   86    UINT16    2    R    CellWireRes6    mΩ
   - platform: modbus_controller
     modbus_controller_id: bms0
-    name: "${name} cell 7 wire resistance"
+    name: "cell 7 wire resistance"
     address: 0x1256
     register_type: holding
     value_type: U_WORD
@@ -631,7 +1027,7 @@ sensor:
   # 0x1258   88    UINT16    2    R    CellWireRes7    mΩ
   - platform: modbus_controller
     modbus_controller_id: bms0
-    name: "${name} cell 8 wire resistance"
+    name: "cell 8 wire resistance"
     address: 0x1258
     register_type: holding
     value_type: U_WORD
@@ -644,7 +1040,7 @@ sensor:
   # 0x125A   90    UINT16    2    R    CellWireRes8    mΩ
   - platform: modbus_controller
     modbus_controller_id: bms0
-    name: "${name} cell 9 wire resistance"
+    name: "cell 9 wire resistance"
     address: 0x125A
     register_type: holding
     value_type: U_WORD
@@ -657,7 +1053,7 @@ sensor:
   # 0x125C   92    UINT16    2    R    CellWireRes9    mΩ
   - platform: modbus_controller
     modbus_controller_id: bms0
-    name: "${name} cell 10 wire resistance"
+    name: "cell 10 wire resistance"
     address: 0x125C
     register_type: holding
     value_type: U_WORD
@@ -670,7 +1066,7 @@ sensor:
   # 0x125E   94    UINT16    2    R    CellWireRes10   mΩ
   - platform: modbus_controller
     modbus_controller_id: bms0
-    name: "${name} cell 11 wire resistance"
+    name: "cell 11 wire resistance"
     address: 0x125E
     register_type: holding
     value_type: U_WORD
@@ -683,7 +1079,7 @@ sensor:
   # 0x1260   96    UINT16    2    R    CellWireRes11   mΩ
   - platform: modbus_controller
     modbus_controller_id: bms0
-    name: "${name} cell 12 wire resistance"
+    name: "cell 12 wire resistance"
     address: 0x1260
     register_type: holding
     value_type: U_WORD
@@ -696,7 +1092,7 @@ sensor:
   # 0x1262   98    UINT16    2    R    CellWireRes12   mΩ
   - platform: modbus_controller
     modbus_controller_id: bms0
-    name: "${name} cell 13 wire resistance"
+    name: "cell 13 wire resistance"
     address: 0x1262
     register_type: holding
     value_type: U_WORD
@@ -709,7 +1105,7 @@ sensor:
   # 0x1264   100   UINT16    2    R    CellWireRes13   mΩ
   - platform: modbus_controller
     modbus_controller_id: bms0
-    name: "${name} cell 14 wire resistance"
+    name: "cell 14 wire resistance"
     address: 0x1264
     register_type: holding
     value_type: U_WORD
@@ -722,7 +1118,7 @@ sensor:
   # 0x1266   102   UINT16    2    R    CellWireRes14   mΩ
   - platform: modbus_controller
     modbus_controller_id: bms0
-    name: "${name} cell 15 wire resistance"
+    name: "cell 15 wire resistance"
     address: 0x1266
     register_type: holding
     value_type: U_WORD
@@ -735,7 +1131,7 @@ sensor:
   # 0x1268   104   UINT16    2    R    CellWireRes15   mΩ
   - platform: modbus_controller
     modbus_controller_id: bms0
-    name: "${name} cell 16 wire resistance"
+    name: "cell 16 wire resistance"
     address: 0x1268
     register_type: holding
     value_type: U_WORD
@@ -745,222 +1141,16 @@ sensor:
     filters:
       - multiply: 0.001
 
-  # 0x126A   106   UINT16    2    R    CellWireRes16   mΩ
-  - platform: modbus_controller
-    modbus_controller_id: bms0
-    name: "${name} cell 17 wire resistance"
-    address: 0x126A
-    register_type: holding
-    value_type: U_WORD
-    unit_of_measurement: "Ω"
-    state_class: measurement
-    accuracy_decimals: 3
-    filters:
-      - multiply: 0.001
-
-  # 0x126C   108   UINT16    2    R    CellWireRes17   mΩ
-  - platform: modbus_controller
-    modbus_controller_id: bms0
-    name: "${name} cell 18 wire resistance"
-    address: 0x126C
-    register_type: holding
-    value_type: U_WORD
-    unit_of_measurement: "Ω"
-    state_class: measurement
-    accuracy_decimals: 3
-    filters:
-      - multiply: 0.001
-
-  # 0x126E   110   UINT16    2    R    CellWireRes18   mΩ
-  - platform: modbus_controller
-    modbus_controller_id: bms0
-    name: "${name} cell 19 wire resistance"
-    address: 0x126E
-    register_type: holding
-    value_type: U_WORD
-    unit_of_measurement: "Ω"
-    state_class: measurement
-    accuracy_decimals: 3
-    filters:
-      - multiply: 0.001
-
-  # 0x1270   112   UINT16    2    R    CellWireRes19   mΩ
-  - platform: modbus_controller
-    modbus_controller_id: bms0
-    name: "${name} cell 20 wire resistance"
-    address: 0x1270
-    register_type: holding
-    value_type: U_WORD
-    unit_of_measurement: "Ω"
-    state_class: measurement
-    accuracy_decimals: 3
-    filters:
-      - multiply: 0.001
-
-  # 0x1272   114   UINT16    2    R    CellWireRes20   mΩ
-  - platform: modbus_controller
-    modbus_controller_id: bms0
-    name: "${name} cell 21 wire resistance"
-    address: 0x1272
-    register_type: holding
-    value_type: U_WORD
-    unit_of_measurement: "Ω"
-    state_class: measurement
-    accuracy_decimals: 3
-    filters:
-      - multiply: 0.001
-
-  # 0x1274   116   UINT16    2    R    CellWireRes21   mΩ
-  - platform: modbus_controller
-    modbus_controller_id: bms0
-    name: "${name} cell 22 wire resistance"
-    address: 0x1274
-    register_type: holding
-    value_type: U_WORD
-    unit_of_measurement: "Ω"
-    state_class: measurement
-    accuracy_decimals: 3
-    filters:
-      - multiply: 0.001
-
-  # 0x1276   118   UINT16    2    R    CellWireRes22   mΩ
-  - platform: modbus_controller
-    modbus_controller_id: bms0
-    name: "${name} cell 23 wire resistance"
-    address: 0x1276
-    register_type: holding
-    value_type: U_WORD
-    unit_of_measurement: "Ω"
-    state_class: measurement
-    accuracy_decimals: 3
-    filters:
-      - multiply: 0.001
-
-  # 0x1278   120   UINT16    2    R    CellWireRes23   mΩ
-  - platform: modbus_controller
-    modbus_controller_id: bms0
-    name: "${name} cell 24 wire resistance"
-    address: 0x1278
-    register_type: holding
-    value_type: U_WORD
-    unit_of_measurement: "Ω"
-    state_class: measurement
-    accuracy_decimals: 3
-    filters:
-      - multiply: 0.001
-
-  # 0x127A   122   UINT16    2    R    CellWireRes24   mΩ
-  - platform: modbus_controller
-    modbus_controller_id: bms0
-    name: "${name} cell 25 wire resistance"
-    address: 0x127A
-    register_type: holding
-    value_type: U_WORD
-    unit_of_measurement: "Ω"
-    state_class: measurement
-    accuracy_decimals: 3
-    filters:
-      - multiply: 0.001
-
-  # 0x127C   124   UINT16    2    R    CellWireRes25   mΩ
-  - platform: modbus_controller
-    modbus_controller_id: bms0
-    name: "${name} cell 26 wire resistance"
-    address: 0x127C
-    register_type: holding
-    value_type: U_WORD
-    unit_of_measurement: "Ω"
-    state_class: measurement
-    accuracy_decimals: 3
-    filters:
-      - multiply: 0.001
-
-  # 0x127E   126   UINT16    2    R    CellWireRes26   mΩ
-  - platform: modbus_controller
-    modbus_controller_id: bms0
-    name: "${name} cell 27 wire resistance"
-    address: 0x127E
-    register_type: holding
-    value_type: U_WORD
-    unit_of_measurement: "Ω"
-    state_class: measurement
-    accuracy_decimals: 3
-    filters:
-      - multiply: 0.001
-
-  # 0x1280   128   UINT16    2    R    CellWireRes27   mΩ
-  - platform: modbus_controller
-    modbus_controller_id: bms0
-    name: "${name} cell 28 wire resistance"
-    address: 0x1280
-    register_type: holding
-    value_type: U_WORD
-    unit_of_measurement: "Ω"
-    state_class: measurement
-    accuracy_decimals: 3
-    filters:
-      - multiply: 0.001
-
-  # 0x1282   130   UINT16    2    R    CellWireRes28   mΩ
-  - platform: modbus_controller
-    modbus_controller_id: bms0
-    name: "${name} cell 29 wire resistance"
-    address: 0x1282
-    register_type: holding
-    value_type: U_WORD
-    unit_of_measurement: "Ω"
-    state_class: measurement
-    accuracy_decimals: 3
-    filters:
-      - multiply: 0.001
-
-  # 0x1284   132   UINT16    2    R    CellWireRes29   mΩ
-  - platform: modbus_controller
-    modbus_controller_id: bms0
-    name: "${name} cell 30 wire resistance"
-    address: 0x1284
-    register_type: holding
-    value_type: U_WORD
-    unit_of_measurement: "Ω"
-    state_class: measurement
-    accuracy_decimals: 3
-    filters:
-      - multiply: 0.001
-
-  # 0x1286   134   UINT16    2    R    CellWireRes30   mΩ
-  - platform: modbus_controller
-    modbus_controller_id: bms0
-    name: "${name} cell 31 wire resistance"
-    address: 0x1286
-    register_type: holding
-    value_type: U_WORD
-    unit_of_measurement: "Ω"
-    state_class: measurement
-    accuracy_decimals: 3
-    filters:
-      - multiply: 0.001
-
-  # 0x1288   136   UINT16    2    R    CellWireRes31   mΩ
-  - platform: modbus_controller
-    modbus_controller_id: bms0
-    name: "${name} cell 32 wire resistance"
-    address: 0x1288
-    register_type: holding
-    value_type: U_WORD
-    unit_of_measurement: "Ω"
-    state_class: measurement
-    accuracy_decimals: 3
-    filters:
-      - multiply: 0.001
 
   # 0x128A   138    INT16    2    R    TempMos         0.1 °C
   - platform: modbus_controller
     modbus_controller_id: bms0
-    name: "${name} mosfet temperature"
+    name: "mosfet temperature"
     address: 0x128A
     register_type: holding
     value_type: S_WORD
     unit_of_measurement: "°C"
+    device_class: temperature
     state_class: measurement
     accuracy_decimals: 3
     filters:
@@ -970,10 +1160,11 @@ sensor:
   # 0x1290   144   UINT32    4    R    BatVol          mV
   - platform: modbus_controller
     modbus_controller_id: bms0
-    name: "${name} total voltage"
+    id: total_voltage
+    name: "total voltage"
     address: 0x1290
     register_type: holding
-    value_type: U_DWORD_R
+    value_type: U_DWORD
     unit_of_measurement: "V"
     device_class: voltage
     state_class: measurement
@@ -982,131 +1173,644 @@ sensor:
       - multiply: 0.001
 
   # 0x1294   148   UINT32    4    R    BatWatt         mW
+  - platform: modbus_controller
+    modbus_controller_id: bms0
+    name: "power"
+    address: 0x1294
+    register_type: holding
+    value_type: S_DWORD
+    unit_of_measurement: "W"
+    device_class: power
+    state_class: measurement
+    accuracy_decimals: 2
+    filters:
+      - lambda: |-
+          return id(current).state < 0
+            ? x * -1
+            : x;
+      - multiply: 0.001
+
+  - platform: modbus_controller
+    modbus_controller_id: bms0
+    name: "charging power"
+    address: 0x1298
+    register_type: holding
+    value_type: S_DWORD
+    unit_of_measurement: "W"
+    device_class: power
+    state_class: measurement
+    accuracy_decimals: 2
+    filters:
+      - multiply: 0.001
+      - lambda: |-
+          if (x > 0.0f && !isnan(id(total_voltage).state)) {
+            return x * id(total_voltage).state;
+          }
+          return 0.0f;
+
+  - platform: modbus_controller
+    modbus_controller_id: bms0
+    name: "discharging power"
+    address: 0x1298
+    register_type: holding
+    value_type: S_DWORD
+    unit_of_measurement: "W"
+    device_class: power
+    state_class: measurement
+    accuracy_decimals: 2
+    filters:
+      - multiply: 0.001
+      - lambda: |-
+          if (x < 0.0f && !isnan(id(total_voltage).state)) {
+            return abs(x) * id(total_voltage).state;
+          }
+          return 0.0f;
+
   # 0x1298   152    INT32    4    R    BatCurrent      mA
+  - platform: modbus_controller
+    modbus_controller_id: bms0
+    id: current
+    name: "current"
+    address: 0x1298
+    register_type: holding
+    value_type: S_DWORD
+    unit_of_measurement: "A"
+    device_class: current
+    state_class: measurement
+    accuracy_decimals: 2
+    filters:
+      - multiply: 0.001
+
+  - platform: modbus_controller
+    modbus_controller_id: bms0
+    name: "charging current"
+    address: 0x1298
+    register_type: holding
+    value_type: S_DWORD
+    unit_of_measurement: "A"
+    device_class: current
+    state_class: measurement
+    accuracy_decimals: 2
+    filters:
+      - multiply: 0.001
+      - lambda: |-
+          if (x > 0.0f) {
+            return x;
+          }
+          return 0.0f;
+
+  - platform: modbus_controller
+    modbus_controller_id: bms0
+    name: "discharging current"
+    address: 0x1298
+    register_type: holding
+    value_type: S_DWORD
+    unit_of_measurement: "A"
+    device_class: current
+    state_class: measurement
+    accuracy_decimals: 2
+    filters:
+      - multiply: 0.001
+      - lambda: |-
+          if (x < 0.0f) {
+            return abs(x);
+          }
+          return 0.0f;
+
   # 0x129C   156    INT16    2    R    TempBat 1       0.1 °C
+  - platform: modbus_controller
+    modbus_controller_id: bms0
+    name: "temperature sensor 1"
+    address: 0x129C
+    register_type: holding
+    value_type: S_WORD
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+    filters:
+      - multiply: 0.1
+
   # 0x129E   158    INT16    2    R    TempBat 2       0.1 °C
+  - platform: modbus_controller
+    modbus_controller_id: bms0
+    name: "temperature sensor 2"
+    address: 0x129E
+    register_type: holding
+    value_type: S_WORD
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+    filters:
+      - multiply: 0.1
+
   # 0x12A0   160   UINT32    4    R    AlarmBitmask
+  - platform: modbus_controller
+    modbus_controller_id: bms0
+    id: alarms_bitmask
+    name: "alarms bitmask"
+    address: 0x12A0
+    register_type: holding
+    value_type: U_DWORD
+    state_class: measurement
+    accuracy_decimals: 0
+    icon: "mdi:battery-alert-variant-outline"
+    disabled_by_default: true
+    on_value:
+      - component.update: alarms
+
   # 0x12A4   164    INT16    2    R    BalanCurrent    mA
-  # 0x12A6   166 UINT8+UINT8 2    R    BalanStatatus (2:放电; 1:充电 ; 0:关闭) / SOCStateOfcharge %
+  - platform: modbus_controller
+    modbus_controller_id: bms0
+    name: "balance current"
+    address: 0x12A4
+    register_type: holding
+    value_type: S_WORD
+    unit_of_measurement: "A"
+    device_class: current
+    state_class: measurement
+    accuracy_decimals: 2
+    filters:
+      - multiply: 0.001
+
+  # 0x12A6   166 UINT8+UINT8 2    R    BalanStatus (2:放电; 1:充电 ; 0:关闭) / SOCStateOfcharge %
+  - platform: modbus_controller
+    modbus_controller_id: bms0
+    name: "state of charge"
+    address: 0x12A6
+    register_type: holding
+    value_type: U_WORD
+    state_class: measurement
+    device_class: battery
+    unit_of_measurement: "%"
+    accuracy_decimals: 0
+    bitmask: 0x00FF
+
+  - platform: modbus_controller
+    modbus_controller_id: bms0
+    id: balancing_raw
+    address: 0x12A6
+    register_type: holding
+    value_type: U_WORD
+    disabled_by_default: true
+    # High byte: balancer state (0: off, 1: charging cells, 2: discharging cells).
+    # The low byte is the state of charge.
+    bitmask: 0xFF00
+
   # 0x12A8   168    INT32    2    R    SOCCapRemain    mAH
+  - platform: modbus_controller
+    modbus_controller_id: bms0
+    name: "capacity remaining"
+    address: 0x12A8
+    register_type: holding
+    value_type: U_DWORD
+    state_class: measurement
+    unit_of_measurement: "Ah"
+    accuracy_decimals: 1
+    filters:
+      - multiply: 0.001
+
   # 0x12AC   172   UINT32    4    R    SOCFullChargeCap    mAH
+  - platform: modbus_controller
+    modbus_controller_id: bms0
+    name: "full charge capacity"
+    address: 0x12AC
+    register_type: holding
+    value_type: U_DWORD
+    state_class: measurement
+    unit_of_measurement: "Ah"
+    accuracy_decimals: 1
+    filters:
+      - multiply: 0.001
+
   # 0x12B0   176   UINT32    4    R    SOCCycleCount   次
+  - platform: modbus_controller
+    modbus_controller_id: bms0
+    name: "charging cycles"
+    address: 0x12B0
+    register_type: holding
+    value_type: U_DWORD
+    state_class: measurement
+    accuracy_decimals: 0
+
   # 0x12B4   180   UINT32    4    R    SOCCycleCap     mAH
+  - platform: modbus_controller
+    modbus_controller_id: bms0
+    name: "total charging cycle capacity"
+    address: 0x12B4
+    register_type: holding
+    value_type: U_DWORD
+    state_class: measurement
+    unit_of_measurement: "Ah"
+    accuracy_decimals: 1
+    filters:
+      - multiply: 0.001
+
   # 0x12B8   184 UINT8+UINT8 2    R    StateOfHealth % / Precharge stats (1:打开 ; 0:关闭)
+  - platform: modbus_controller
+    modbus_controller_id: bms0
+    name: "state of health"
+    address: 0x12B8
+    register_type: holding
+    value_type: U_WORD
+    state_class: measurement
+    unit_of_measurement: "%"
+    accuracy_decimals: 0
+    lambda: |-
+      return data[item->offset];
+
   # 0x12BA   186   UINT16    2    R    UserAlarm
+
   # 0x12BC   188   UINT32    4    R    RunTime         S
   - platform: modbus_controller
     modbus_controller_id: bms0
-    name: "${name} total runtime in seconds"
+    name: "total runtime in seconds"
     address: 0x12BC
     register_type: holding
     value_type: U_DWORD
+    unit_of_measurement: "s"
+    device_class: duration
     state_class: measurement
     accuracy_decimals: 0
     id: total_runtime
 
   # 0x12C0   192 UINT8+UINT8 Charge (1:打开 ; 0:关闭) / Discharge (1:打开 ; 0:关闭)
+  - platform: modbus_controller
+    modbus_controller_id: bms0
+    id: charging_raw
+    address: 0x12C0
+    register_type: holding
+    value_type: U_WORD
+    disabled_by_default: true
+    bitmask: 0xFF00
+
+  - platform: modbus_controller
+    modbus_controller_id: bms0
+    id: discharging_raw
+    address: 0x12C0
+    register_type: holding
+    value_type: U_WORD
+    disabled_by_default: true
+    bitmask: 0x00FF
+
   # 0x12C2   194   UINT16    2    R    UserAlarm2
+  # - platform: modbus_controller
+  #   modbus_controller_id: bms0
+  #   name: "UserAlarm2 Status"
+  #   address: 0x12C2
+  #   register_type: holding
+  #   value_type: U_WORD
+  #   state_class: measurement
+  #   accuracy_decimals: 0
+
   # 0x12C4   196   UINT16    2    R    TimeDcOCPR      S
+  - platform: modbus_controller
+    modbus_controller_id: bms0
+    name: "discharge OCPR left"
+    address: 0x12C4
+    register_type: holding
+    value_type: U_WORD
+    unit_of_measurement: "s"
+    device_class: duration
+    state_class: measurement
+    accuracy_decimals: 0
+
   # 0x12C6   198   UINT16    2    R    TimeDcSCPR      S
+  - platform: modbus_controller
+    modbus_controller_id: bms0
+    name: "discharge SCPR left"
+    address: 0x12C6
+    register_type: holding
+    value_type: U_WORD
+    unit_of_measurement: "s"
+    device_class: duration
+    state_class: measurement
+    accuracy_decimals: 0
+
   # 0x12C8   200   UINT16    2    R    TimeCOCPR       S
+  - platform: modbus_controller
+    modbus_controller_id: bms0
+    name: "charge OCPR left"
+    address: 0x12C8
+    register_type: holding
+    value_type: U_WORD
+    unit_of_measurement: "s"
+    device_class: duration
+    state_class: measurement
+    accuracy_decimals: 0
+
   # 0x12CA   202   UINT16    2    R    TimeCSCPR       S
+  - platform: modbus_controller
+    modbus_controller_id: bms0
+    name: "charge SCPR left"
+    address: 0x12CA
+    register_type: holding
+    value_type: U_WORD
+    unit_of_measurement: "s"
+    device_class: duration
+    state_class: measurement
+    accuracy_decimals: 0
+
   # 0x12CC   204   UINT16    2    R    TimeUVPR        S
+  - platform: modbus_controller
+    modbus_controller_id: bms0
+    name: "uVPR left"
+    address: 0x12CC
+    register_type: holding
+    value_type: U_WORD
+    unit_of_measurement: "s"
+    device_class: duration
+    state_class: measurement
+    accuracy_decimals: 0
+
   # 0x12CE   206   UINT16    2    R    TimeOVPR        S
+  - platform: modbus_controller
+    modbus_controller_id: bms0
+    name: "oVPR left"
+    address: 0x12CE
+    register_type: holding
+    value_type: U_WORD
+    unit_of_measurement: "s"
+    device_class: duration
+    state_class: measurement
+    accuracy_decimals: 0
+
   # 0x12D0   208 UINT8+UINT8 2    R    AbsentBitmask (Bit0: MOS TempSensorAbsent, Bit1: BATTempSensor1Absent, Bit2: BATTempSensor2Absent, Bit4: BATTempSensor4Absent, Bit5: BATTempSensor5Absent) / Heating
   # 0x12D2   210   UINT16    2    R    Reserved
   # 0x12D4   212   UINT16    2    R    TimeEmergency   S
   # 0x12D6   214   UINT16    2    R    BatCurCorrect
   # 0x12D8   216   UINT16    2    R    VolChargCur     mV
   # 0x12DA   218   UINT16    2    R    VolDischargCur  mV
+  # 0x12DC   214   FLOAT     4    R    BatVolCorrect
+  # 0x12E4   228   UINT16    2    R    BatVol          0.01V
+  # 0x12E6   230   INT16     2    R    HeatCurrent     mA
+  - platform: modbus_controller
+    modbus_controller_id: bms0
+    name: "heating current"
+    address: 0x12E6
+    register_type: holding
+    value_type: S_WORD
+    unit_of_measurement: "A"
+    device_class: current
+    state_class: measurement
+    accuracy_decimals: 3
+    filters:
+      - multiply: 0.001
 
+  # 0x12F0   240   UINT32    4    R    SysRunTicks     0.1S
+
+  # 0x12F8   248   INT16     2    R    TempBat 3       0.1℃
+  - platform: modbus_controller
+    modbus_controller_id: bms0
+    name: "temperature sensor 3"
+    address: 0x12F8
+    register_type: holding
+    value_type: S_WORD
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+    filters:
+      - multiply: 0.1
+
+  # 0x12FA   248   INT16     2    R    TempBat 4       0.1℃
+  - platform: modbus_controller
+    modbus_controller_id: bms0
+    name: "temperature sensor 4"
+    address: 0x12FA
+    register_type: holding
+    value_type: S_WORD
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+    filters:
+      - multiply: 0.1
+
+  # 0x12FC   248   INT16     2    R    TempBat 5       0.1℃
+  - platform: modbus_controller
+    modbus_controller_id: bms0
+    id: jkbms_bat_temp4
+    name: "temperature sensor 5"
+    address: 0x12FC
+    register_type: holding
+    value_type: S_WORD
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+    filters:
+      - multiply: 0.1
+
+# ----
+
+  # 0x1504   260 UINT8+UINT8 2    RW    RCV Time / RFV Time 0.1 H
+  - platform: modbus_controller
+    modbus_controller_id: bms0
+    name: "rCV Time"
+    address: 0x1504
+    register_type: holding
+    value_type: U_WORD
+    unit_of_measurement: "h"
+    device_class: duration
+    state_class: measurement
+    # High byte: RCV time (the BLE frame has it at byte 266, the first byte of 0x1504)
+    bitmask: 0xFF00
+    filters:
+      - multiply: 0.1
+
+  - platform: modbus_controller
+    modbus_controller_id: bms0
+    name: "rFV Time"
+    address: 0x1504
+    register_type: holding
+    value_type: U_WORD
+    unit_of_measurement: "h"
+    device_class: duration
+    state_class: measurement
+    # Low byte: RFV time (byte 267 of the BLE frame)
+    bitmask: 0x00FF
+    filters:
+      - multiply: 0.1
+
+number:
+  # 0x1116 (firmware V15.41+): high byte = heating start, low byte = heating stop
+  # temperature, signed °C. Both share one register, so each number writes the whole
+  # word with the other threshold's last polled value.
+  - platform: modbus_controller
+    modbus_controller_id: bms0
+    id: heating_start_temperature
+    name: "heating start temperature"
+    address: 0x1116
+    value_type: U_WORD
+    use_write_multiple: true
+    unit_of_measurement: "°C"
+    min_value: -20
+    max_value: 40
+    step: 1
+    lambda: return (int8_t) data[item->offset];
+    write_lambda: |-
+      if (std::isnan(id(heating_stop_temperature).state)) return {};
+      return (float) encode_uint16((int8_t) x, (int8_t) id(heating_stop_temperature).state);
+
+  - platform: modbus_controller
+    modbus_controller_id: bms0
+    id: heating_stop_temperature
+    name: "heating stop temperature"
+    address: 0x1116
+    value_type: U_WORD
+    use_write_multiple: true
+    unit_of_measurement: "°C"
+    min_value: -20
+    max_value: 40
+    step: 1
+    lambda: return (int8_t) data[item->offset + 1];
+    write_lambda: |-
+      if (std::isnan(id(heating_start_temperature).state)) return {};
+      return (float) encode_uint16((int8_t) id(heating_start_temperature).state, (int8_t) x);
+
+select:
+  - platform: modbus_controller
+    modbus_controller_id: bms0
+    name: "charging"
+    id: select_charging
+    address: 0x1070
+    value_type: U_DWORD
+    optionsmap:
+      "Off": 0
+      "On": 1
+    internal: true
+
+  - platform: modbus_controller
+    modbus_controller_id: bms0
+    name: "discharging"
+    id: select_discharging
+    address: 0x1074
+    value_type: U_DWORD
+    optionsmap:
+      "Off": 0
+      "On": 1
+    internal: true
+
+  - platform: modbus_controller
+    modbus_controller_id: bms0
+    name: "balancer"
+    id: select_balancer
+    address: 0x1078
+    value_type: U_DWORD
+    optionsmap:
+      "Off": 0
+      "On": 1
+    internal: true
+
+# for compat with JK BMS Card button (and BLE),
+# keep these switches and hide the select boxes..
 switch:
-  - platform: modbus_controller
-    modbus_controller_id: bms0
-    name: "${name} discharging"
-    custom_command: [0x00, 0x03, 0x10, 0x74, 0x00, 0x02]
-    write_lambda: |-
-      payload.push_back(0x00);
-      payload.push_back(0x10);
-      payload.push_back(0x10);
-      payload.push_back(0x74);
-      payload.push_back(0x00);
-      payload.push_back(0x02);
-      payload.push_back(0x04);
-      payload.push_back(0x00);
-      payload.push_back(0x00);
-      payload.push_back(0x00);
-      payload.push_back(x);
-      return true;
-    lambda: |-
-      if (data.size() != 4 ) {
-        ESP_LOGE("Custom", "Invalid data size %d",data.size());
-        return {};
-      }
-      return (data[3] == 1);
+  - platform: template
+    name: "balancer"
+    icon: mdi:scale-balance
+    lambda: 'return id(select_balancer).active_index() > 0;'
+    turn_on_action:
+      lambda: 'id(select_balancer).make_call().set_option("On");'
+    turn_off_action:
+      lambda: 'id(select_balancer).make_call().set_option("Off");'
 
-  - platform: modbus_controller
-    modbus_controller_id: bms0
-    name: "${name} charging"
-    custom_command: [0x00, 0x03, 0x10, 0x70, 0x00, 0x02]
-    write_lambda: |-
-      payload.push_back(0x00);
-      payload.push_back(0x10);
-      payload.push_back(0x10);
-      payload.push_back(0x70);
-      payload.push_back(0x00);
-      payload.push_back(0x02);
-      payload.push_back(0x04);
-      payload.push_back(0x00);
-      payload.push_back(0x00);
-      payload.push_back(0x00);
-      payload.push_back(x);
-      return true;
-    lambda: |-
-      if (data.size() != 4 ) {
-        ESP_LOGE("Custom", "Invalid data size %d",data.size());
-        return {};
-      }
-      return (data[3] == 1);
+  - platform: template
+    name: "charging"
+    icon: mdi:power-plug-battery
+    lambda: 'return id(select_charging).active_index() > 0;'
+    turn_on_action:
+      lambda: 'id(select_charging).make_call().set_option("On");'
+    turn_off_action:
+      lambda: 'id(select_charging).make_call().set_option("Off");'
 
+  - platform: template
+    name: "discharging"
+    icon: mdi:battery-charging-80
+    lambda: 'return id(select_discharging).active_index() > 0;'
+    turn_on_action:
+      lambda: 'id(select_discharging).make_call().set_option("On");'
+    turn_off_action:
+      lambda: 'id(select_discharging).make_call().set_option("Off");'
+
+  # 0x1114 bit 0 ("Dsg Heat" in the app). The register holds other function bits as
+  # well, so the switch writes back the polled word (sensor `reg_1114`) with only
+  # bit 0 changed (function 0x10, the BMS rejects 0x06).
+  # On firmware V15.42 the heater also runs with this bit off while below the start
+  # temperature; the thresholds on 0x1116 are what actually control heating.
   - platform: modbus_controller
     modbus_controller_id: bms0
-    name: "${name} balancing"
-    custom_command: [0x00, 0x03, 0x10, 0x78, 0x00, 0x02]
+    name: "heating"
+    address: 0x1114
+    register_type: holding
+    bitmask: 0x0001
     write_lambda: |-
-      payload.push_back(0x00);
-      payload.push_back(0x10);
-      payload.push_back(0x10);
-      payload.push_back(0x78);
-      payload.push_back(0x00);
-      payload.push_back(0x02);
-      payload.push_back(0x04);
-      payload.push_back(0x00);
-      payload.push_back(0x00);
-      payload.push_back(0x00);
-      payload.push_back(x);
-      return true;
-    lambda: |-
-      if (data.size() != 4 ) {
-        ESP_LOGE("Custom", "Invalid data size %d",data.size());
-        return {};
-      }
-      return (data[3] == 1);
+      if (std::isnan(id(reg_1114).state)) return {};
+      uint16_t reg = (uint16_t) id(reg_1114).state;
+      reg = x ? (reg | 0x0001) : (reg & ~0x0001);
+      item->write_multiple_registers(item->write_address(), std::array<uint16_t, 1>{reg});
+      return {};
 
 text_sensor:
   - platform: template
-    name: "${name} total runtime formatted"
+    name: "total runtime formatted"
     update_interval: 60s
     lambda: |-
       std::string value = "Unknown";
       if (id(total_runtime) && !isnan(id(total_runtime).state)) {
-        int seconds = (int) id(total_runtime).state;
-        int years = seconds / (24 * 3600 * 365);
+        uint32_t seconds = (uint32_t) id(total_runtime).state;
+        uint32_t years = seconds / (24 * 3600 * 365);
         seconds = seconds % (24 * 3600 * 365);
-        int days = seconds / (24 * 3600);
+        uint32_t days = seconds / (24 * 3600);
         seconds = seconds % (24 * 3600);
-        int hours = seconds / 3600;
+        uint32_t hours = seconds / 3600;
         value = (years ? to_string(years) + "y " : "") + (days ? to_string(days) + "d " : "") +
                 (hours ? to_string(hours) + "h" : "");
       }
       return value;
+
+  - platform: template
+    id: alarms
+    name: "alarms"
+    update_interval: never
+    lambda: |-
+      static const uint8_t alarms_size = 22;
+      static const char *const alarms[alarms_size] = {
+        "Wire resistance",
+        "MOS OTP",
+        "Cell quantity",
+        "Current sensor error",
+        "Cell OVP",
+        "Battery OVP",
+        "Charge OCP",
+        "Charge SCP",
+        "Charge OTP",
+        "Charge UTP",
+        "CPU Aux comm error",
+        "Cell UVP",
+        "Batt UVP",
+        "Discharge OCP",
+        "Discharge SCP",
+        "Discharge OTP",
+        "Charge MOS",
+        "Discharge MOS",
+        "GPS Disconnected",
+        "Modify PWD. in time",
+        "Discharge On Failed",
+        "Battery Over Temp Alarm"
+      };
+      std::string values = "";
+      uint32_t mask = id(alarms_bitmask)->state;
+      if (mask) {
+        for (int i = 0; i < alarms_size; i++) {
+          if (mask & (1 << i)) {
+            values.append(alarms[i]);
+            values.append("; ");
+          }
+        }
+        if (!values.empty()) {
+          values.pop_back();
+        }
+      }
+      return values;

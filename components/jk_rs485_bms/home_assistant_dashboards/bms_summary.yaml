@@ -1,0 +1,73 @@
+# Your BMSs side by side, with the highest and lowest voltage and resistance marked.
+#
+# Needs button-card (HACS).
+#
+# To use it: edit a dashboard, add a "Manual" card and paste this file.
+# Change only the lines marked with <--. "id" is the start of the entity names:
+# sensor.rs485_bms0_cell_voltage_01 -> rs485_bms0
+#
+# Rmax and Rmin come from the BMS: they are the resistance of the thin balance wires, not of the
+# busbars. For the busbars see cells_ranking.yaml.
+
+type: custom:button-card
+entity: sensor.rs485_bms0_battery_current            # <--
+triggers_update:
+  - sensor.rs485_bms0_battery_current                # <--
+  - sensor.rs485_bms1_battery_current                # <--
+variables:
+  bms:
+    - {id: rs485_bms0, name: BMS 0}                  # <--
+    - {id: rs485_bms1, name: BMS 1}                  # <--
+show_icon: false
+show_name: false
+show_state: false
+tap_action: {action: none}
+hold_action: {action: none}
+styles:
+  card: [{padding: 16px}, {cursor: default}]
+  grid: [{grid-template-areas: '"content"'}, {grid-template-columns: 1fr}]
+  custom_fields:
+    content: [{text-align: left}, {white-space: normal}, {min-width: 0}]
+custom_fields:
+  content: |
+    [[[
+      const num = id => { const s = states[id]; return s && s.state !== '' && isFinite(s.state) ? Number(s.state) : null; };
+      const show = (v, d, unit) => v === null ? 'N/A' : `${v.toFixed(d)} ${unit}`;
+      const soft = 'color:var(--secondary-text-color)';
+      const high = 'color:var(--error-color);font-weight:700', low = 'color:var(--info-color);font-weight:700';
+      const extremes = list => { const v = list.filter(x => x !== null); return v.length > 1 && Math.max(...v) > Math.min(...v) ? [Math.max(...v), Math.min(...v)] : [NaN, NaN]; };
+      const bank = b => {
+        const s = k => num(`sensor.${b.id}_${k}`);
+        const on = (k, name) => { const e = states[`binary_sensor.${b.id}_status_${k}`]; const ok = e && e.state === 'on'; return `<span style="white-space:nowrap"><span style="display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px;background:${ok ? 'var(--success-color)' : 'var(--divider-color)'}"></span>${name} ${e && ['on', 'off'].includes(e.state) ? e.state : 'N/A'}</span>`; };
+        const cells = [];
+        for (let i = 1; i <= 32; i++) {
+          const n = String(i).padStart(2, '0'), re = states[`sensor.${b.id}_cell_resistance_${n}`];
+          const v = s(`cell_voltage_${n}`); let r = s(`cell_resistance_${n}`);
+          if (r !== null && re.attributes.unit_of_measurement !== 'mΩ') r *= 1000;
+          if (v !== null) cells.push({i, v, r});
+        }
+        const [vh, vl] = extremes(cells.map(c => c.v)), [rh, rl] = extremes(cells.map(c => c.r));
+        const mark = (x, h, l) => x === h ? [high, '▲'] : x === l ? [low, '▼'] : ['', ''];
+        const cell = c => {
+          const [a, am] = mark(c.v, vh, vl), [z, zm] = mark(c.r, rh, rl);
+          return `<div style="display:grid;grid-template-columns:20px 1.25fr 1fr;white-space:nowrap;padding:3px 0;border-top:1px solid var(--divider-color)"><span style="${soft}">${c.i}</span><span style="${a}">${c.v.toFixed(3)} V${am}</span><span style="${z}">${show(c.r, 0, 'mΩ')}${zm}</span></div>`;
+        };
+        const at = (f, x) => cells.filter(c => c[f] === x).map(c => c.i).join(', ');
+        const line = (name, value, style) => `<div style="display:flex;justify-content:space-between;gap:12px;padding:3px 0"><span style="${soft}">${name}</span><span style="${style || ''}">${value}</span></div>`;
+        const half = Math.ceil(cells.length / 2);
+        return `<div style="border:1px solid var(--divider-color);border-radius:12px;padding:14px;min-width:0;font-size:13px;font-variant-numeric:tabular-nums">
+          <div style="display:flex;justify-content:space-between;align-items:baseline"><span style="font-size:18px;font-weight:600">${b.name}</span><span style="font-size:26px;font-weight:700">${show(s('battery_capacity_state_of_charge') ?? s('battery_soc'), 0, '%')}</span></div>
+          <div style="font-size:16px;font-weight:600;margin:4px 0 8px">${show(s('battery_voltage'), 2, 'V')} · ${show(s('battery_current'), 1, 'A')} · ${show(s('battery_power'), 0, 'W')}</div>
+          <div style="display:flex;flex-wrap:wrap;gap:4px 14px;margin-bottom:10px">${on('charging', 'Charge')}${on('discharging', 'Discharge')}${on('balancing', 'Balance')}</div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:0 12px">
+            <div>${cells.slice(0, half).map(cell).join('')}</div><div>${cells.slice(half).map(cell).join('')}</div>
+          </div>
+          <div style="border-top:1px solid var(--divider-color);margin-top:10px;padding-top:8px;display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:0 18px">
+            ${line('Vmax', isNaN(vh) ? 'N/A' : `${vh.toFixed(3)} V · cell ${at('v', vh)}`, high)}${line('Rmax', isNaN(rh) ? 'N/A' : `${rh.toFixed(0)} mΩ · cell ${at('r', rh)}`, high)}
+            ${line('Vmin', isNaN(vl) ? 'N/A' : `${vl.toFixed(3)} V · cell ${at('v', vl)}`, low)}${line('Rmin', isNaN(rl) ? 'N/A' : `${rl.toFixed(0)} mΩ · cell ${at('r', rl)}`, low)}
+            ${line('Difference', isNaN(vh) ? 'N/A' : `${((vh - vl) * 1000).toFixed(0)} mV`)}${line('MOS temperature', show(s('temperature_powertube') ?? s('powertube_temperature'), 1, '°C'))}
+          </div>
+        </div>`;
+      };
+      return `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr));gap:14px">${variables.bms.map(bank).join('')}</div>`;
+    ]]]

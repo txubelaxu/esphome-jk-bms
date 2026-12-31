@@ -4,6 +4,7 @@ The RS-485 components, newest first. Each version is explained in the [releases]
 
 - **After v2.6:** a BMS that is not in the YAML is asked every 30 s, not all the time.
 - **After v2.6:** 32 options that never got a value give a warning, and will be removed in a future version. They still work as before: nothing breaks.
+- **After v2.6:** two new Home Assistant dashboards: the cells from the worst connection to the best, and the BMSs side by side with Rmax and Rmin marked. The examples with two slaves have the sensors they need.
 - **After v2.6:** the examples no longer show the password of the BMS in Home Assistant. If you copied an older one, remove `info_device_password` and `info_device_setup_passcode` from yours.
 
 - A live [panel](components/jk_rs485_web/README.md) of all the BMSs served by the ESP32 itself, and a [recorder of incidents](components/jk_rs485_bms/README.md#recorder-of-incidents), like the black box of a plane

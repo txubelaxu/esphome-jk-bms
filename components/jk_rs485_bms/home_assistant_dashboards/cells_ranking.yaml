@@ -1,0 +1,81 @@
+# All the cells of your BMSs, from the worst connection to the best.
+#
+# Needs button-card (HACS) and the sensors cell_extra_resistance_01 to _16 (or up to 32):
+# https://github.com/txubelaxu/esphome-jk-bms/blob/main/components/jk_rs485_bms/README.md#is-a-cell-badly-connected
+#
+# To use it: edit a dashboard, add a "Manual" card and paste this file.
+# Change only the lines marked with <--. "id" is the start of the entity names:
+# sensor.rs485_bms0_cell_extra_resistance_01 -> rs485_bms0
+
+type: custom:button-card
+entity: sensor.rs485_bms0_battery_current            # <--
+triggers_update:
+  - sensor.rs485_bms0_battery_current                # <--
+  - sensor.rs485_bms1_battery_current                # <--
+variables:
+  bms:
+    - {id: rs485_bms0, name: BMS 0}                  # <--
+    - {id: rs485_bms1, name: BMS 1}                  # <--
+  # Extra resistance in mOhm. The measurement has an error of about 0.05
+  watch: 0.08
+  check: 0.20
+show_icon: false
+show_name: false
+show_state: false
+tap_action: {action: none}
+hold_action: {action: none}
+styles:
+  card: [{padding: 16px}, {cursor: default}]
+  grid: [{grid-template-areas: '"content"'}, {grid-template-columns: 1fr}]
+  custom_fields:
+    content: [{text-align: left}, {white-space: normal}, {min-width: 0}]
+custom_fields:
+  content: |
+    [[[
+      const num = id => { const s = states[id]; return s && s.state !== '' && isFinite(s.state) ? Number(s.state) : null; };
+      const cells = [];
+      let waiting = 0;
+      for (const b of variables.bms) {
+        for (let i = 1; i <= 32; i++) {
+          const n = String(i).padStart(2, '0');
+          const id = `sensor.${b.id}_cell_extra_resistance_${n}`;
+          if (!states[id]) continue;
+          const r = num(id);
+          if (r === null) { waiting++; continue; }
+          cells.push({name: `${b.name} · ${i}`, r, v: num(`sensor.${b.id}_cell_voltage_${n}`)});
+        }
+      }
+      const soft = 'color:var(--secondary-text-color)';
+      const title = '<div style="font-size:18px;font-weight:600">Cells, from the worst connection to the best</div>';
+      if (!cells.length)
+        return title + `<div style="${soft};margin-top:8px">${waiting ? 'Measuring. It takes about an hour of normal use.' : 'No cell_extra_resistance sensors found. Check the names in this card.'}</div>`;
+      cells.sort((a, b) => b.r - a.r);
+      const level = r => r >= variables.check ? ['var(--error-color)', 'Check connection'] : r >= variables.watch ? ['var(--warning-color)', 'Watch'] : ['var(--success-color)', 'Good'];
+      const top = Math.max(variables.check * 1.5, cells[0].r);
+      const row = c => {
+        const [color, text] = level(c.r);
+        const width = Math.max(1, Math.max(0, c.r) / top * 100);
+        return `<div class="cell">
+          <span style="font-weight:600">${c.name}</span>
+          <span class="bar"><span style="display:block;height:8px;border-radius:4px;width:${width}%;background:${color}"></span></span>
+          <span style="text-align:right">${c.r > 0 ? '+' : ''}${c.r.toFixed(2)} mΩ</span>
+          <span class="volts">${c.v === null ? '' : c.v.toFixed(3) + ' V'}</span>
+          <span><span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${color};margin-right:6px"></span>${text}</span>
+        </div>`;
+      };
+      // On a phone the voltage is left out and the bar gets its own line
+      const css = `<style>
+        .list { container-type: inline-size; font-size: 13px; font-variant-numeric: tabular-nums; }
+        .cell { display: grid; grid-template-columns: 76px minmax(40px, 1fr) 86px 62px 128px; gap: 10px; align-items: center; padding: 5px 0; border-top: 1px solid var(--divider-color); }
+        .bar { height: 8px; border-radius: 4px; background: var(--divider-color); }
+        .volts { text-align: right; color: var(--secondary-text-color); }
+        @container (max-width: 480px) {
+          .cell { grid-template-columns: 1fr 86px 128px; gap: 4px 10px; }
+          .volts { display: none; }
+          .bar { grid-row: 2; grid-column: 1 / -1; }
+        }
+      </style>`;
+      const bad = cells.filter(c => c.r >= variables.check).length;
+      return css + title + `<div style="margin:6px 0 2px">${bad ? `<b>${bad} to check.</b> The first one is ${cells[0].name}.` : 'All the connections look good.'}</div>
+        <div style="${soft};font-size:12px;margin-bottom:10px">Extra resistance over the median cell of its battery${waiting ? `. ${waiting} cells still being measured` : ''}</div>` + `<div class="list">${cells.map(row).join('')}</div>`;
+    ]]]

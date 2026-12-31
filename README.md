@@ -30,7 +30,7 @@ ESPHome components to monitor and control Jikong Battery Management Systems (JK-
 
 - **[Panel in the ESP32](components/jk_rs485_web/README.md)**: live values, cells, chart and incidents in the browser. No Home Assistant and no Internet needed.
 - **[Short reads](components/jk_rs485_bms/README.md#short-reads-live_interval)**: current, voltage, SOC and alarms every 0.4 s, measured with two BMSs.
-- **Home Assistant**: cells, temperatures, settings and every alarm by name, with [dashboards](components/jk_rs485_bms/home_assistant_dashboards) ready to use.
+- **Home Assistant**: cells, temperatures, settings and every alarm by name, with [dashboards](#home-assistant-dashboards) ready to use.
 - **Only the entities you want**: none of them is mandatory.
 - **A BMS with a wrong address does not go unnoticed**: it appears in the list of BMSs found, even if it is not in the YAML.
 
@@ -71,10 +71,19 @@ Every change of the code is also checked automatically: tests on a simulated bus
 
 ### Home Assistant dashboards
 
-![image](https://github.com/txubelaxu/esphome-jk-bms/assets/156140720/5d5197c8-dbb4-4b0e-ae9f-0a66b88c2f82)
-![image](https://github.com/txubelaxu/esphome-jk-bms/assets/156140720/b90b01e8-0833-444b-b122-b60c1fdcd92e)
-![image](https://github.com/txubelaxu/esphome-jk-bms/assets/156140720/b74549aa-a7c8-4540-9392-82b8bfc3864a)
-![image](https://github.com/txubelaxu/esphome-jk-bms/assets/156140720/9a295f65-4268-4769-8f47-146014cafacf)
+**[Cells, from the worst connection to the best](components/jk_rs485_bms/home_assistant_dashboards/cells_ranking.yaml)**: which nut or busbar to check first.
+
+![Ranking of the cells by extra resistance, with sample data](components/jk_rs485_bms/home_assistant_dashboards/cells_ranking.png)
+
+**[Your BMSs side by side](components/jk_rs485_bms/home_assistant_dashboards/bms_summary.yaml)**: every cell, with the highest and lowest voltage and resistance (Vmax, Vmin, Rmax, Rmin) marked.
+
+![Summary of two BMSs, with sample data](components/jk_rs485_bms/home_assistant_dashboards/bms_summary.png)
+
+Sample data in both. Paste the file in a "Manual" card and change the names of your BMSs. They need [button-card](https://github.com/custom-cards/button-card).
+
+They show two different resistances. Rmax and Rmin come from the BMS and belong to the thin balance wires. The first dashboard uses the extra resistance that the ESP measures, which is the one of the busbars and their nuts.
+
+More: [one with every setting and protection](components/jk_rs485_bms/home_assistant_dashboards/WHOLE_SYSTEM.yaml), and [the energy of a whole house](https://github.com/txubelaxu/esphome-yambms/tree/main/HomeAssistant_Dashboards/Victron_ESS_2xJK_Energy), with YamBMS and Victron.
 
 ## Bluetooth (BLE) or UART
 

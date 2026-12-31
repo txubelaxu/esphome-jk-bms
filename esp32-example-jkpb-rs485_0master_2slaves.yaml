@@ -403,6 +403,43 @@ sensor:
       name: "${bms0_name} cell resistance 23"
     cell_resistance_24:
       name: "${bms0_name} cell resistance 24"
+    # More resistance than the median cell: a bad connection. Up to 32
+    cell_extra_resistance_01:
+      name: "${bms0_name} cell extra resistance 01"
+    cell_extra_resistance_02:
+      name: "${bms0_name} cell extra resistance 02"
+    cell_extra_resistance_03:
+      name: "${bms0_name} cell extra resistance 03"
+    cell_extra_resistance_04:
+      name: "${bms0_name} cell extra resistance 04"
+    cell_extra_resistance_05:
+      name: "${bms0_name} cell extra resistance 05"
+    cell_extra_resistance_06:
+      name: "${bms0_name} cell extra resistance 06"
+    cell_extra_resistance_07:
+      name: "${bms0_name} cell extra resistance 07"
+    cell_extra_resistance_08:
+      name: "${bms0_name} cell extra resistance 08"
+    cell_extra_resistance_09:
+      name: "${bms0_name} cell extra resistance 09"
+    cell_extra_resistance_10:
+      name: "${bms0_name} cell extra resistance 10"
+    cell_extra_resistance_11:
+      name: "${bms0_name} cell extra resistance 11"
+    cell_extra_resistance_12:
+      name: "${bms0_name} cell extra resistance 12"
+    cell_extra_resistance_13:
+      name: "${bms0_name} cell extra resistance 13"
+    cell_extra_resistance_14:
+      name: "${bms0_name} cell extra resistance 14"
+    cell_extra_resistance_15:
+      name: "${bms0_name} cell extra resistance 15"
+    cell_extra_resistance_16:
+      name: "${bms0_name} cell extra resistance 16"
+    cell_extra_resistance_max:
+      name: "${bms0_name} cell extra resistance max"
+    cell_extra_resistance_max_cell_number:
+      name: "${bms0_name} cell extra resistance max cell number"
     battery_voltage:
       name: "${bms0_name} battery voltage"
     battery_current:
@@ -593,6 +630,43 @@ sensor:
       name: "${bms1_name} cell resistance 23"
     cell_resistance_24:
       name: "${bms1_name} cell resistance 24"
+    # More resistance than the median cell: a bad connection. Up to 32
+    cell_extra_resistance_01:
+      name: "${bms1_name} cell extra resistance 01"
+    cell_extra_resistance_02:
+      name: "${bms1_name} cell extra resistance 02"
+    cell_extra_resistance_03:
+      name: "${bms1_name} cell extra resistance 03"
+    cell_extra_resistance_04:
+      name: "${bms1_name} cell extra resistance 04"
+    cell_extra_resistance_05:
+      name: "${bms1_name} cell extra resistance 05"
+    cell_extra_resistance_06:
+      name: "${bms1_name} cell extra resistance 06"
+    cell_extra_resistance_07:
+      name: "${bms1_name} cell extra resistance 07"
+    cell_extra_resistance_08:
+      name: "${bms1_name} cell extra resistance 08"
+    cell_extra_resistance_09:
+      name: "${bms1_name} cell extra resistance 09"
+    cell_extra_resistance_10:
+      name: "${bms1_name} cell extra resistance 10"
+    cell_extra_resistance_11:
+      name: "${bms1_name} cell extra resistance 11"
+    cell_extra_resistance_12:
+      name: "${bms1_name} cell extra resistance 12"
+    cell_extra_resistance_13:
+      name: "${bms1_name} cell extra resistance 13"
+    cell_extra_resistance_14:
+      name: "${bms1_name} cell extra resistance 14"
+    cell_extra_resistance_15:
+      name: "${bms1_name} cell extra resistance 15"
+    cell_extra_resistance_16:
+      name: "${bms1_name} cell extra resistance 16"
+    cell_extra_resistance_max:
+      name: "${bms1_name} cell extra resistance max"
+    cell_extra_resistance_max_cell_number:
+      name: "${bms1_name} cell extra resistance max cell number"
     battery_voltage:
       name: "${bms1_name} battery voltage"
     battery_current:

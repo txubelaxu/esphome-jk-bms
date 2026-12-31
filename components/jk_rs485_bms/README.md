@@ -413,12 +413,15 @@ logger:
   level: DEBUG
 ```
 
-## MUCH MORE
-Added a <a href="./home_assistant_dashboards/">Home Assistant Dashboard</a>
+## Home Assistant dashboards
+
+- [`cells_ranking.yaml`](home_assistant_dashboards/cells_ranking.yaml): all the cells, from the worst connection to the best. It needs the `cell_extra_resistance_XX` sensors.
+- [`bms_summary.yaml`](home_assistant_dashboards/bms_summary.yaml): your BMSs side by side, with Vmax, Vmin, Rmax and Rmin marked.
+- [`WHOLE_SYSTEM.yaml`](home_assistant_dashboards/WHOLE_SYSTEM.yaml): the older one, with every setting and protection:
+
 ![image](https://github.com/user-attachments/assets/cd561b9c-08ef-4ab8-8837-5855f91f27ae)
 ![image](https://github.com/user-attachments/assets/d09ed79e-568a-4be1-8d24-a8dd1e1e1831)
 ![image](https://github.com/user-attachments/assets/4d8a4db5-46c3-427d-a8f5-dc2a4a9a3b72)
-![image](https://github.com/user-attachments/assets/d9751048-762d-43db-9220-b5d49b05cb75)
 ![image](https://github.com/user-attachments/assets/4659d9b9-4a1e-4148-b92a-7e5b926c5436)
 
 

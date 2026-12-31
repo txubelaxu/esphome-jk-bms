@@ -7,50 +7,89 @@
 ![GitHub watchers](https://img.shields.io/github/watchers/txubelaxu/esphome-jk-bms)
 [!["Buy Me A Coffee"](https://img.shields.io/badge/buy%20me%20a%20coffee-donate-yellow.svg)](https://www.buymeacoffee.com/txubelaxu)
 
-ESPHome components to monitor Jikong Battery Management Systems (JK-BMS) via UART-TTL, BLE, and RS-485.
 
-## Via RS-485 - GOOD for monitoring and control SWITCHES and NUMBERS (the ESP acts as MASTER)
+ESPHome components to monitor and control Jikong Battery Management Systems (JK-BMS) with an ESP32, over RS-485, Bluetooth (BLE) or UART-TTL.
 
-**NEW:** monitor your new JK-PBx BMSs via internal RS485 network using 1 only ESP. [Click here](https://github.com/txubelaxu/esphome-jk-bms/blob/main/components/jk_rs485_bms/README.md) for more info. Home Assistant dashboards inside as well.
+- **[RS-485](#rs-485-all-your-jk-pb-with-one-esp32)**: all your JK-PB with one ESP32. The Bluetooth of the BMSs stays free for the phone.
+- **[Bluetooth or UART](#bluetooth-ble-or-uart)**: other JK models.
 
-**Last Change:** a live [panel](components/jk_rs485_web/README.md) of all the BMSs served by the ESP32 itself, and a [recorder of incidents](components/jk_rs485_bms/README.md#recorder-of-incidents), like the black box of a plane
-**Last Change:** current, voltage, SOC and alarms every 0.4 s with short Modbus reads, countdown to the overcurrent cut-off, and a warning when a setting changes outside of the ESP. [Short reads](components/jk_rs485_bms/README.md#short-reads-live_interval), [countdown](components/jk_rs485_bms/README.md#countdown-to-the-overcurrent-cut-off), [settings](components/jk_rs485_bms/README.md#watch-of-the-settings)
-**Last Change:** settings in a wrong order are refused, and the battery capacity is read only unless you allow it. [Details](components/jk_rs485_bms/README.md#settings-that-are-refused)
-**Last Change:** faster readings (about once per second with a few BMSs), configurable polling times, every change of a setting is verified, and counters to check the bus. [See the options](components/jk_rs485_bms/README.md#options)
-**Last Change:** Added RCV Time and RFV Time as Read & Write
-**Last Change:** control your BMSs settings (Numbers): cell_smart_sleep_voltage, cell_undervoltage_protection, cell_undervoltage_protection_recovery, cell_overvoltage_protection, cell_overvoltage_protection_recovery, cell_balancing_trigger_voltage, cell_soc100_voltage, cell_soc0_voltage, cell_request_charge_voltage, cell_request_float_voltage, cell_power_off_voltage, cell_balancing_starting_voltage, max_charging_current, charging_overcurrent_protection_delay, charging_overcurrent_protection_recovery_delay, max_discharging_current, discharging_overcurrent_protection_delay, discharging_overcurrent_protection_recovery_delay, short_circuit_protection_delay, short_circuit_protection_recovery_delay, max_balancing_current, charging_overtemperature_protection, charging_overtemperature_protection_recovery, discharging_overtemperature_protection, discharging_overtemperature_protection_recovery, charging_lowtemperature_protection, charging_lowtemperature_protection_recovery, 
-mos_overtemperature_protection, mos_overtemperature_protection_recovery, cell_count_settings, battery_capacity_total_settings, precharging_time_from_discharge
+## RS-485: all your JK-PB with one ESP32
 
-Broadcast is possible with those settings too. The battery capacity and the charging and discharging switches are never copied to the other BMSs.
-Updated: 0master_2slave example & 0master_7slave example
+![The panel, with simulated data](components/jk_rs485_web/panel.png)
 
-Last: control your BMSs settings (Switches) "balancing", "charging" and "discharging" switches. New "broadcast mode" to easy switch on/off every BMS in the network.
+*The panel that the ESP32 serves, with simulated data.*
 
-Last: new parameters added and new dashboards
-+ New Dashboards (summary, cells, settings, protection) available [here](https://github.com/txubelaxu/esphome-jk-bms/tree/main/components/jk_rs485_bms/home_assistant_dashboards)
-+ Multiple alarm signals: BATTempSensor1Absent, BATTempSensor2Absent, BATTempSensor3Absent, BATTempSensor4Absent, BATTempSensor5Absent, BatOVP, BatUVP, BatteryOverTemp, CPUAuxCommuErr, CellOVP, CellQuantity, CellUVP, ChOCP, ChOTP, ChSCP, ChUTP, ChargeMOS, CurSensorErr, DchOCP, DchOTP, DchSCP, DischargeMOS, DischargeOnFailed, GPSDisconneted, MOSTempSensorAbsent, ModifyPWDinTime, MosOTP, PLCModuleAnomaly, TemperatureSensorAnomaly, WireRes (thanks to [@jblance and @jrventer](https://github.com/jblance/mpp-solar/issues/460)
-+ difference between: "switch status" and "real working status". Useful for balancing, for example: balancer could be ON, but balancing can be on or off, depending on conditions...
+### Find problems before they stop you
+
+- **[Badly connected cells](components/jk_rs485_bms/README.md#is-a-cell-badly-connected)**: how much more resistance each cell shows than the others, in mΩ, measured in normal use. It points to the nut or busbar to check.
+- **[Black box](components/jk_rs485_bms/README.md#recorder-of-incidents)**: the last minute before an alarm or a cut-off, saved in the ESP32. It survives a restart.
+- **[Countdown to the cut-off](components/jk_rs485_bms/README.md#countdown-to-the-overcurrent-cut-off)**: the seconds left before a BMS disconnects because of overcurrent.
+- **[Watch of the settings](components/jk_rs485_bms/README.md#watch-of-the-settings)**: a warning when a setting is changed outside of the ESP, or is not the same in all the BMSs.
+
+### See everything, fast
+
+- **[Panel in the ESP32](components/jk_rs485_web/README.md)**: live values, cells, chart and incidents in the browser. No Home Assistant and no Internet needed.
+- **[Short reads](components/jk_rs485_bms/README.md#short-reads-live_interval)**: current, voltage, SOC and alarms every 0.4 s, measured with two BMSs.
+- **Home Assistant**: cells, temperatures, settings and every alarm by name, with [dashboards](components/jk_rs485_bms/home_assistant_dashboards) ready to use.
+- **Only the entities you want**: none of them is mandatory.
+- **A BMS with a wrong address does not go unnoticed**: it appears in the list of BMSs found, even if it is not in the YAML.
+
+### Change settings safely
+
+- **Every change is verified**: it is read back from the BMS, and sent again if it was lost.
+- **[Settings in a wrong order are refused](components/jk_rs485_bms/README.md#settings-that-are-refused)**: a BMS could cut off without a warning.
+- **The battery capacity is read only** unless you allow it: on two JK-PB, changing it set the cycle counters to zero.
+- **One change for all the BMSs**, if you want. The capacity and the charging and discharging switches are never copied.
+
+### Tested
+
+| | |
+|---|---|
+| Used every day | 2x JK-PB2A16S20P, hardware 14A, software 14.26, with an ESP32-S3 as master |
+| Reported by users | JK-PB with hardware 15 and software 15.11 |
+| Should work | Other JK-PB with software 14.0 or newer |
+| Limit | 16 BMSs in a network, 15 when the ESP is the master |
+
+Every change of the code is also checked automatically: tests on a simulated bus with up to 15 BMSs, and builds with ESPHome 2026.12 or newer.
+
+### Good to know
+
+- **Use it at your own risk.** The switches and numbers write to the BMS.
+- **Better with all the BMSs as slaves** (addresses 1 to 15), so that the ESP is the master. When a BMS is the master (address 0), it sets the pace, there are no short reads, and its name, versions and RCV and RFV times cannot be read.
+- **An isolated RS-485 converter is recommended.** Without isolation, the ESP and whatever is connected to it share the ground of the battery.
+- The black box and the panel need an ESP32. The rest is meant to work on an ESP8266 too, but it has not been tested there lately.
+
+### Start
+
+1. Connect the RS485-2 port of the BMSs to a TTL to RS-485 converter: [wiring](components/jk_rs485_bms/README.md#schematics).
+2. Choose an example: [2 BMSs](esp32-S3-example-jkpb-rs485_0master_2slaves.yaml) or [7 BMSs](esp32-S3-example-jkpb-rs485_0master_7slaves.yaml), for ESP32-S3.
+3. Adjust the pins, and the addresses to the DIP switches of your BMSs.
+
+**[Full guide](components/jk_rs485_bms/README.md)** · **[What has changed](CHANGELOG.md)** · **[Versions](https://github.com/txubelaxu/esphome-jk-bms/releases)**
+
+### Home Assistant dashboards
 
 ![image](https://github.com/txubelaxu/esphome-jk-bms/assets/156140720/5d5197c8-dbb4-4b0e-ae9f-0a66b88c2f82)
 ![image](https://github.com/txubelaxu/esphome-jk-bms/assets/156140720/b90b01e8-0833-444b-b122-b60c1fdcd92e)
 ![image](https://github.com/txubelaxu/esphome-jk-bms/assets/156140720/b74549aa-a7c8-4540-9392-82b8bfc3864a)
 ![image](https://github.com/txubelaxu/esphome-jk-bms/assets/156140720/9a295f65-4268-4769-8f47-146014cafacf)
 
+## Bluetooth (BLE) or UART
 
-## Via Bluetooth (BLE) or UART (best for controlling)
-
-Last: new parameters added and new dashboards
 + New information about device: vendorid, hardware_version, software_version, device_name, device_password
   So, if you lose your password of your jk bms you can recover using this.
 
 ESPHome component to control and monitor a Jikong Battery Management System (JK-BMS) via UART-TTL or BLE [Click here](README_uart_ble.md) for more info.
 
+## Support
 
-Support
-If you want to tip me for this work, you can now buy me a coffee
+Questions and problems: [open an issue](https://github.com/txubelaxu/esphome-jk-bms/issues). If you want to tip me for this work, you can buy me a coffee:
 
 [!["Buy Me A Coffee"](https://img.shields.io/badge/buy%20me%20a%20coffee-donate-yellow.svg)](https://www.buymeacoffee.com/txubelaxu)
 
+## License
+
+[Apache 2.0](LICENSE)
 
 ## References
 * https://www.youtube.com/@OffGridGarageAustralia

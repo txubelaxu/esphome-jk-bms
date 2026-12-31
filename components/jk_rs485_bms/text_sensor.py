@@ -3,7 +3,7 @@ from esphome.components import text_sensor
 import esphome.config_validation as cv
 from esphome.const import CONF_ICON, CONF_ID, CONF_PASSWORD, ICON_EMPTY, ICON_TIMELAPSE
 
-from . import CONF_JK_RS485_BMS_ID, JK_RS485_BMS_COMPONENT_SCHEMA
+from . import CONF_JK_RS485_BMS_ID, JK_RS485_BMS_COMPONENT_SCHEMA, warn_options_without_value
 
 DEPENDENCIES = ["jk_rs485_bms"]
 
@@ -62,7 +62,17 @@ TEXT_SENSORS = [
     CONF_INFO_DEVICE_SETUP_PASSCODE, 
 ]
 
-CONFIG_SCHEMA = JK_RS485_BMS_COMPONENT_SCHEMA.extend(
+# Accepted so that old configurations stay valid, but never published
+OPTIONS_WITHOUT_VALUE = [
+    CONF_BATTERY_TYPE,
+    CONF_DEVICE_TYPE,
+    CONF_MANUFACTURER,
+    CONF_OPERATION_STATUS,
+    CONF_PASSWORD,
+    CONF_SOFTWARE_VERSION,
+]
+
+CONFIG_SCHEMA = cv.All(JK_RS485_BMS_COMPONENT_SCHEMA.extend(
     {
         cv.Optional(CONF_OPERATION_STATUS): text_sensor.text_sensor_schema(icon=ICON_OPERATION_MODE),
         cv.Optional(CONF_ERRORS): text_sensor.text_sensor_schema(icon=ICON_ERRORS),
@@ -109,7 +119,8 @@ CONFIG_SCHEMA = JK_RS485_BMS_COMPONENT_SCHEMA.extend(
 
         
     }
-)
+), warn_options_without_value(OPTIONS_WITHOUT_VALUE,
+    {CONF_SOFTWARE_VERSION: CONF_INFO_SOFTWARE_VERSION, CONF_PASSWORD: CONF_INFO_DEVICE_PASSWORD}))
 
 
 async def to_code(config):

@@ -789,10 +789,6 @@ text_sensor:
     jk_rs485_bms_id: bms0
     errors:
       name: "${bms0_name} errors"
-    operation_status:
-      name: "${bms0_name} operation status"
-    battery_type:
-      name: "${bms0_name} battery type"
 
     total_runtime_formatted:
       name: "${bms0_name} total runtime formatted"
@@ -804,23 +800,20 @@ text_sensor:
       name: "${bms0_name} info software version"
     info_device_name:
       name: "${bms0_name} info device name"
-    info_device_password:
-      name: "${bms0_name} info device password"   
+    # Whoever can see Home Assistant would see the password of the BMS
+    #info_device_password:
+    #  name: "${bms0_name} info device password"
     network_nodes_available:
       name: "${bms0_name} network nodes available"  
     info_device_serial_number:
       name: "${bms0_name} info device serial number"  
-    info_device_setup_passcode:
-      name: "${bms0_name} info device setup passcode"   
+    #info_device_setup_passcode:
+    #  name: "${bms0_name} info device setup passcode"
     # ...
   - platform: jk_rs485_bms
     jk_rs485_bms_id: bms1            
     errors:
       name: "${bms1_name} errors"
-    operation_status:
-      name: "${bms1_name} operation status"
-    battery_type:
-      name: "${bms1_name} battery type"
     total_runtime_formatted:
       name: "${bms1_name} total runtime formatted"
     info_vendorid:
@@ -831,14 +824,15 @@ text_sensor:
       name: "${bms1_name} info software version"
     info_device_name:
       name: "${bms1_name} info device name"
-    info_device_password:
-      name: "${bms1_name} info device password"   
+    # Whoever can see Home Assistant would see the password of the BMS
+    #info_device_password:
+    #  name: "${bms1_name} info device password"
     network_nodes_available:
       name: "${bms1_name} network nodes available"  
     info_device_serial_number:
       name: "${bms1_name} info device serial number"     
-    info_device_setup_passcode:
-      name: "${bms1_name} info device setup passcode"            
+    #info_device_setup_passcode:
+    #  name: "${bms1_name} info device setup passcode"
 
 number:
   - platform: jk_rs485_bms

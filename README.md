@@ -48,6 +48,7 @@ ESPHome components to monitor and control Jikong Battery Management Systems (JK-
 | Used every day | 2x JK-PB2A16S20P, hardware 14A, software 14.26, with an ESP32-S3 as master |
 | Reported by users | JK-PB with hardware 15 and software 15.11 |
 | Should work | Other JK-PB with software 14.0 or newer |
+| Not tested here | JK-B with hardware V11A, through the RS485 adapter of JK. Other projects read them with the same protocol. If you try it, please [tell us](https://github.com/txubelaxu/esphome-jk-bms/issues) |
 | Limit | 16 BMSs in a network, 15 when the ESP is the master |
 
 Every change of the code is also checked automatically: tests on a simulated bus with up to 15 BMSs, and builds with ESPHome 2026.12 or newer.
@@ -56,12 +57,13 @@ Every change of the code is also checked automatically: tests on a simulated bus
 
 - **Use it at your own risk.** The switches and numbers write to the BMS.
 - **Better with all the BMSs as slaves** (addresses 1 to 15), so that the ESP is the master. When a BMS is the master (address 0), it sets the pace, there are no short reads, and its name, versions and RCV and RFV times cannot be read.
+- **The password of the BMS can be read** (`info_device_password`, `info_device_setup_passcode`). Do not add those sensors unless you need them: whoever can see Home Assistant, its history or its backups would see the password.
 - **An isolated RS-485 converter is recommended.** Without isolation, the ESP and whatever is connected to it share the ground of the battery.
 - The black box and the panel need an ESP32. The rest is meant to work on an ESP8266 too, but it has not been tested there lately.
 
 ### Start
 
-1. Connect the RS485-2 port of the BMSs to a TTL to RS-485 converter: [wiring](components/jk_rs485_bms/README.md#schematics).
+1. Connect the RS485-2 port of the BMSs to a TTL to RS-485 converter: [which port](components/jk_rs485_bms/README.md#which-port-and-which-address) and [wiring](components/jk_rs485_bms/README.md#schematics).
 2. Choose an example: [2 BMSs](esp32-S3-example-jkpb-rs485_0master_2slaves.yaml) or [7 BMSs](esp32-S3-example-jkpb-rs485_0master_7slaves.yaml), for ESP32-S3.
 3. Adjust the pins, and the addresses to the DIP switches of your BMSs.
 
@@ -77,7 +79,7 @@ Every change of the code is also checked automatically: tests on a simulated bus
 ## Bluetooth (BLE) or UART
 
 + New information about device: vendorid, hardware_version, software_version, device_name, device_password
-  So, if you lose your password of your jk bms you can recover using this.
+  So, if you lose your password of your jk bms you can recover using this. Remove those sensors afterwards: whoever can see Home Assistant can see them.
 
 ESPHome component to control and monitor a Jikong Battery Management System (JK-BMS) via UART-TTL or BLE [Click here](README_uart_ble.md) for more info.
 

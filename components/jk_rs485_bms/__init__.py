@@ -1,3 +1,5 @@
+import logging
+
 import esphome.codegen as cg
 from esphome.components import jk_rs485_sniffer
 import esphome.config_validation as cv
@@ -8,6 +10,8 @@ from ..jk_rs485_sniffer import CONF_JK_RS485_SNIFFER_ID, JK_RS485_SNIFFER_COMPON
 AUTO_LOAD = ["jk_rs485_sniffer", "binary_sensor", "number", "sensor", "switch", "text_sensor"]
 CODEOWNERS = ["@syssi"]
 MULTI_CONF = True
+
+_LOGGER = logging.getLogger(__name__)
 
 CONF_JK_RS485_BMS_ID = "jk_rs485_bms_id"
 CONF_OFFLINE_TIMEOUT = "offline_timeout"
@@ -53,3 +57,20 @@ async def to_code(config):
     hub = await cg.get_variable(config[CONF_JK_RS485_SNIFFER_ID])
     #cg.add(getattr(hub, f"set_bms")(var))
     cg.add(var.set_sniffer_parent(hub))    
+
+
+def warn_options_without_value(keys, instead=None):
+    """Validator for the platforms: these options are accepted, but no BMS ever gives them a value."""
+
+    def validator(config):
+        for key in keys:
+            if key in config:
+                hint = (instead or {}).get(key)
+                _LOGGER.warning(
+                    "jk_rs485_bms: '%s' never gets a value and will be removed in a future version. %s",
+                    key,
+                    f"Use {hint}." if hint else "Remove it from your configuration.",
+                )
+        return config
+
+    return validator

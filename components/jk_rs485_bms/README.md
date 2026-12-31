@@ -51,6 +51,21 @@ In any of the two modes ESP needs to SPEAK to the JK-RS485 internal network. Tha
 
 
 
+## Which port and which address
+
+- Use the **RS485-2** ports: the two on the right. Both carry the same bus, so one goes to the converter and the other to the next BMS.
+- The app has no option for the protocol of RS485-2. The BMS chooses it from its DIP switches: with an address from 1 to 15 it speaks `JK BMS RS485 Modbus V1.0`, the one that this component reads. Address 0 makes it the master.
+- Give each BMS a different address, and write the same ones in the YAML.
+- With all the BMSs from 1 to 15 the ESP is the master (mode 2), which is the best choice.
+
+If a BMS does not answer, check in this order: its DIP switches, A and B swapped, GND, and the address in the YAML.
+
+An isolated converter is recommended. Without isolation, the ESP and whatever is connected to it (USB, CAN, Ethernet) share the ground of the battery.
+
+## The password of the BMS
+
+`info_device_password` and `info_device_setup_passcode` show the password and the setup code of the BMS. They are useful if you have lost them. Remove them afterwards: Home Assistant keeps them in its history and backups, and whoever can see it can see them.
+
 ## Schematics
 
 ```

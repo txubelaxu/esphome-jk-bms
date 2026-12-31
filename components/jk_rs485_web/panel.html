@@ -203,7 +203,7 @@ function liveCards(g){
     const p=el('section',null,'panel'),h=el('h2'),k=el('span',null,'key');k.style.background=color(b.a);h.append(k,` ${L.bank} ${b.a}`);p.append(h);
     if(!b.on){p.append(el('p',L.offline,'warn'));return p}
     const f=(v,d,u)=>v==null?'–':v.toFixed(d)+u;p.append(el('p',f(b.i,1,' A'),'big'));
-    const w=b.v!=null&&b.i!=null?` · ${(b.v*b.i).toFixed(0)} W`:'';p.append(el('p',`${f(b.v,2,' V')}${w} · SOC ${f(b.soc,0,' %')} · ${f(b.tmax,1,' °C')}`));
+    const w=b.v!=null&&b.i!=null?` · ${(b.v*b.i).toFixed(0)} W`:'';p.append(el('p',`${f(b.v,2,' V')}${w} · SOC ${f(b.soc,0,' %')} · ${f(b.tmax,1,' °C')}${b.rj>=0?' · R '+(b.r!=null?f(b.r,2,' mΩ'):b.rj+'/5'):''}`));
     p.append(el('p',`${L.chg}: ${b.sw&1?L.on:L.off} · ${L.dis}: ${b.sw&2?L.on:L.off}`,(b.sw&3)===3?'soft':'warn'));if(names(b.al))p.append(el('p',names(b.al),'warn'));
     const used=b.c.filter(c=>c>0),hi=Math.max(...used),lo=Math.min(...used);if(!used.length)return p;
     const box=el('div',null,'cells');b.c.forEach((c,i)=>{if(!c)return;const edge=hi>lo&&(c===hi?' ▲':c===lo?' ▼':''),d=el('div',null,edge?'edge':'');d.append(el('span',`${i+1}${edge||''}`,'soft'),el('b',(c/1000).toFixed(3)),el('span',b.x[i]==null?'':`${b.x[i].toFixed(2)} mΩ`,'soft'));box.append(d)});

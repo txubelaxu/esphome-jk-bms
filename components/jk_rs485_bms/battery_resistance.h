@@ -15,6 +15,7 @@ namespace jk_rs485_bms {
 class BatteryResistance {
  public:
   static constexpr uint32_t BEFORE_MS = 6000;    // average before the jump
+  static constexpr uint32_t RAMP_MS = 2000;      // the jump itself can take this long: not used
   static constexpr uint32_t SETTLE_MS = 2000;    // not used, right after it
   static constexpr uint32_t AFTER_MS = 4000;     // average after that
   static constexpr uint32_t MIN_SPAN_MS = 2000;  // of the readings of an average
@@ -46,10 +47,11 @@ class BatteryResistance {
         after.add(r);
       else if (age < AFTER_MS + SETTLE_MS)
         settle.add(r);
-      else if (age <= AFTER_MS + SETTLE_MS + BEFORE_MS)
+      else if (age >= AFTER_MS + SETTLE_MS + RAMP_MS && age <= AFTER_MS + SETTLE_MS + RAMP_MS + BEFORE_MS)
         before.add(r);
     }
-    // The jump has to be just before the settling time, not in it
+    // The jump has to be over before the settling time, not in it. An inverter takes a second or two
+    // to follow a load: a reading in the middle of the jump is in neither average.
     if (!before.steady() || !after.steady() || (settle.count > 0 && !after.steady_with(settle)))
       return false;
     const float jump = after.current() - before.current();
@@ -107,7 +109,7 @@ class BatteryResistance {
 
  protected:
   static constexpr uint32_t MIN_INTERVAL_MS = 300;
-  static constexpr uint8_t READINGS = (BEFORE_MS + SETTLE_MS + AFTER_MS) / MIN_INTERVAL_MS + 2;
+  static constexpr uint8_t READINGS = (BEFORE_MS + RAMP_MS + SETTLE_MS + AFTER_MS) / MIN_INTERVAL_MS + 2;
   struct Reading {
     uint32_t ms;
     float voltage, current;

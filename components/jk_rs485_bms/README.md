@@ -363,8 +363,9 @@ sensor:
 ```
 
 - It needs a reading every 3 s or less: use [`live_interval`](#short-reads-live_interval), or `cell_info_interval: 1s` with `poll_interval: 100ms` and `bms_poll_gap: 500ms`. With fewer readings it stays unknown.
-- Only jumps of 8 A or more count, with the current steady for 6 s before and after. The value is the median of the last 40, and it appears after 5. With a normal use that takes hours, and the 40 about a day or two.
-- It is sent once a minute at most, and only after a new jump. It survives a restart, and `reset_cell_extra_resistance()` starts it again too.
+- Only jumps of 8 A or more count, with the current steady for 6 s before and 4 s after. The jump itself can take up to 2 s, as an inverter does not follow a load at once, and the 2 s after it are not used. The value is the median of the last 40, and it appears after 5. With a normal use that takes hours, and the 40 about a day.
+- Until then the [panel](../jk_rs485_web/README.md) shows how many jumps there are: `R 3/5`.
+- It is sent once a minute at most, and only after a new jump. It is saved when the first value is known, every 6 hours and before a restart, so it survives one, and `reset_cell_extra_resistance()` starts it again too.
 - Look at how it changes over the months, not at one value: it goes up with cold cells. The cable to the busbar where the banks are joined is not included.
 - With banks in parallel, each one takes a part of the current in proportion to 1 / resistance, cables included. That explains why one of them works more than the other.
 

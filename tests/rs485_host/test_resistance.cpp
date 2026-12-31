@@ -39,6 +39,22 @@ int main() {
     check("resistance: the copy is the same", good && other.milliohm() == r.milliohm() && other.count() == r.count());
     auto bad = r.save(); bad.jumps[3] = NAN; const bool nan = other.restore(bad); bad = r.save(); bad.count = 200; const bool count = other.restore(bad);
     bad = r.save(); bad.next = 90; check("resistance: damaged copies are not used", !nan && !count && !other.restore(bad) && !other.restore({})); }
+  // An inverter takes a second or two to follow a load: the current goes from one level to the other in steps
+  { const auto ramps = [&](uint32_t ramp_ms, uint32_t period) {
+      BatteryResistance r; uint32_t t = 1000; float amps = 0; int jumps = 0;
+      for (int i = 0; i < 12; i++) {
+        const float from = amps, to = i % 2 ? -40 : 10;
+        for (uint32_t s = 0; s < 30000; s += period, t += period) {
+          amps = s >= ramp_ms ? to : from + (to - from) * s / ramp_ms;
+          jumps += r.update(t, 53.0f + amps * 7.4f / 1000 + 0.002f * noise(rng), amps + 0.3f * noise(rng));
+        }
+      }
+      return std::make_pair(jumps, r.milliohm()); };
+    for (const uint32_t period : {380u, 550u, 1100u}) {
+      const auto quick = ramps(1500, period), slow = ramps(5000, period);
+      printf("      (a reading every %u ms: %d jumps of 1.5 s, %.2f mOhm; %d jumps of 5 s)\n", period, quick.first, quick.second, slow.first);
+      check("resistance: a jump that takes 1.5 s is used, one that takes 5 s is not", quick.first >= 11 && near(quick.second, 7.4f, 0.15f) && slow.first == 0);
+    } }
   // Through the bus: complete frames only, and with the short reads
   measure_connections = true;
   { Bench b(1, 0); for (int i = 0; i < 16; i++) { bms[1].ma = i % 2 ? 50000 : -30000; bms[1].mv = 53000 + bms[1].ma / 1000 * 7; b.run(30000); }
@@ -50,8 +66,12 @@ int main() {
       for (int i = 0; i < jumps; i++) { for (auto &[a, x] : bms) { x.ma = i % 2 ? 50000 : -30000; x.mv = 53000 + x.ma / 1000 * (mohm + a - 1); } b.run(30000); } };
     std::vector<uint32_t> settings;
     { Bench b(2, live); often(b); load(b, 4, 7); check(live ? "short reads: unknown at first" : "complete frames: unknown at first", std::isnan(b.u[0].resistance.state));
+      { jk_rs485_sniffer::BmsSnapshot shot; b.u[0].dev.get_snapshot(&shot);
+        check("the panel says how many jumps there are, and no value yet", shot.resistance_jumps >= 1 && shot.resistance_jumps < 5 && std::isnan(shot.resistance)); }
       load(b, 12, 7); printf("      (%.2f and %.2f mOhm)\n", b.u[0].resistance.state, b.u[1].resistance.state);
       check("each BMS its own resistance", near(b.u[0].resistance.state, 7, 0.1f) && near(b.u[1].resistance.state, 8, 0.1f));
+      { jk_rs485_sniffer::BmsSnapshot shot; b.u[1].dev.get_snapshot(&shot);
+        check("and the panel has the value", near(shot.resistance, 8, 0.1f) && shot.resistance_jumps >= 5); }
       bms[1].alive = false; b.run(120000); const bool gone = std::isnan(b.u[0].resistance.state) && !std::isnan(b.u[1].resistance.state);
       bms[1].alive = true; b.run(70000); check("unknown while offline, and back with the BMS", gone && near(b.u[0].resistance.state, 7, 0.1f));
       for (auto &x : b.u) x.dev.on_safe_shutdown(); }

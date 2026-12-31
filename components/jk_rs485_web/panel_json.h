@@ -27,6 +27,9 @@ inline void append_bms(std::string &json, const jk_rs485_sniffer::BmsSnapshot &b
   append_number(json, "soc", bms.soc, 0);
   append_number(json, "left", bms.overcurrent_left, 0);
   append_number(json, "tmax", bms.temperature_max, 1);
+  append_number(json, "r", bms.resistance, 2);
+  snprintf(text, sizeof(text), ",\"rj\":%d", (int) bms.resistance_jumps);
+  json += text;
   json += ",\"c\":[";
   for (uint8_t i = 0; i < bms.cells && i < 32; i++) {
     snprintf(text, sizeof(text), i ? ",%u" : "%u", (unsigned) bms.cell_mv[i]);

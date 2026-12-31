@@ -24,6 +24,7 @@ int main(int argc, char **argv) {
   check("before the first answer: no invented values", text.find("\"v\":null") != std::string::npos && text.find("\"on\":0") != std::string::npos && text.find("nan") == std::string::npos);
   bms[1].ma = -23400; b.run(60000); text = json(b); printf("      %s\n", text.c_str());
   check("values of the BMS", text.find("{\"a\":1,\"on\":1,\"al\":0,\"sw\":3,\"inc\":0") != std::string::npos && text.find("\"i\":-23.4") != std::string::npos);
+  check("resistance of the bank: not measured, or no value yet", text.find("\"r\":null,\"rj\":") != std::string::npos);
   jk_rs485_sniffer::BmsSnapshot one; b.u[0].dev.get_snapshot(&one);
   bool cells = one.cells == 16; for (int i = 0; i < one.cells; i++) cells &= one.cell_mv[i] > 3000 && one.cell_mv[i] < 3700;
   check("its 16 cells", cells && one.temperature_max > -20 && one.temperature_max < 80);

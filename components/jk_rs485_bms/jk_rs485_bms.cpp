@@ -485,6 +485,9 @@ void JkRS485Bms::update_battery_resistance_(float voltage, float current) {
   if (this->battery_resistance_.update(now, voltage, current)) {
     this->battery_resistance_changed_ = true;
     this->battery_resistance_publish_ = true;
+    // The first value is not lost if the power goes before the next save, hours later
+    if (this->battery_resistance_.count() == BatteryResistance::ENOUGH)
+      this->save_battery_resistance_();
   }
   if (this->battery_resistance_publish_ && now - this->battery_resistance_published_ >= 60000) {
     this->battery_resistance_publish_ = false;
@@ -672,6 +675,10 @@ bool JkRS485Bms::get_snapshot(jk_rs485_sniffer::BmsSnapshot *snapshot) const {
   snapshot->alarms = this->errors_bitmask_;
   snapshot->switches = this->switches_;
   snapshot->temperature_max = this->temperature_max_;
+  if (this->battery_resistance_sensor_ != nullptr) {
+    snapshot->resistance = this->battery_resistance_.milliohm();
+    snapshot->resistance_jumps = (int8_t) this->battery_resistance_.count();
+  }
   if (this->charge_overcurrent_.counting() || this->discharge_overcurrent_.counting())
     snapshot->overcurrent_left = this->overcurrent_left_;
   snapshot->cells = std::min<uint8_t>(this->settings_cell_count_, 32);

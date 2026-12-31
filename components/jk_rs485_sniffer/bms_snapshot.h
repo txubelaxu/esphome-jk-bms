@@ -17,6 +17,8 @@ struct BmsSnapshot {
   float extra_milliohm[32]{};  // NAN: not measured
   float overcurrent_left{NAN};  // s, only while it is over the limit
   float temperature_max{NAN};
+  float resistance{NAN};        // mOhm of the bank, NAN until there are enough jumps
+  int8_t resistance_jumps{-1};  // current jumps measured so far, -1: not measured
   uint32_t last_incident{0};    // its number
 };
 

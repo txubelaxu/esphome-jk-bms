@@ -6,7 +6,7 @@ The RS-485 components, newest first. More about each version in the [releases](h
 
 Nothing breaks in an existing configuration. To have the resistance, add its sensor.
 
-- New: the [resistance of each bank](components/jk_rs485_bms/README.md#is-a-bank-getting-worse), measured from the jumps of the current: `battery_resistance`.
+- New: the [resistance of each bank](components/jk_rs485_bms/README.md#is-a-bank-getting-worse), measured from the jumps of the current: `battery_resistance`. The [panel](components/jk_rs485_web/README.md) shows it, or how many jumps it has so far.
 - A BMS that is not in the YAML is asked every 30 s, not all the time.
 - 32 options that never got a value give a warning, and will be removed in a future version. They still work as before: nothing breaks.
 - All the examples use the components of this repository. The ones for Bluetooth and UART downloaded the ones of [syssi](https://github.com/syssi/esphome-jk-bms), and most of them were no longer valid with them.

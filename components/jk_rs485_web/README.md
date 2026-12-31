@@ -22,5 +22,6 @@ Then open `http://<address of the ESP32>/jk`.
 - It has no password of its own: whoever is in your network can see it. It uses the server of `web_server`, if you
   have it, with its port and its password (not tested together yet).
 - The incidents appear when `last_incident` is configured, and the extra resistance when it has been measured.
+- With `battery_resistance` configured, each BMS shows the resistance of its bank, or the jumps measured so far (`R 3/5`) while there is no value.
 - ESP32 only. It takes about 30 kB of flash with the web server.
 - `panel.html` also works alone: open it from your disk and drop a log with incidents on it.
